@@ -9,7 +9,7 @@
 
 ## 🌐 Ứng Dụng Web Demo & Video Minh Họa
 
-* 🚀 **Web Demo trực tuyến (Streamlit Community Cloud):** *(Sẽ cập nhật link ngay sau khi Deploy)*
+* 🚀 **Web Demo trực tuyến (Streamlit Community Cloud):** [https://nhabe-radar-nowcasting-huynhlam.streamlit.app/](https://nhabe-radar-nowcasting-huynhlam.streamlit.app/)
 * 🎬 **Video Demo vận hành thời gian thực:** *(Sẽ cập nhật link sau khi quay màn hình)*
 
 Ứng dụng Web cho phép:

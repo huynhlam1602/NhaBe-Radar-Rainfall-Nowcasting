@@ -40,6 +40,7 @@ st.set_page_config(
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODELS_CACHE_DIR = os.path.join(BASE_DIR, "models_cache")
 COLAB_DRIVE_DIR = "/content/drive/MyDrive/Radar_Nowcasting_6M"
+DATA_GZ_PATH = os.path.join(BASE_DIR, "data", "all_6m_labels.csv.gz")
 DATA_CSV_PATH = os.path.join(BASE_DIR, "data", "Test_Set_6M.csv")
 SAMPLES_DIR = os.path.join(BASE_DIR, "samples")
 SAMPLES_MANIFEST_PATH = os.path.join(SAMPLES_DIR, "samples_manifest.json")
@@ -286,25 +287,34 @@ def format_stem_datetime(stem: str) -> str:
 
 
 @st.cache_data
-def load_ground_truth_index() -> Dict[str, dict]:
-    """Nạp bảng tra cứu nhãn thực tế từ tập Test_Set_6M.csv (686 KB)."""
-    if not os.path.exists(DATA_CSV_PATH):
-        return {}
-    df = pd.read_csv(DATA_CSV_PATH)
-    index: Dict[str, dict] = {}
-    for _, row in df.iterrows():
-        stem = extract_radar_stem(str(row["File_Name"]))
-        index[stem] = {
-            "Datetime": str(row["Datetime"]),
-            "dBZ_0H": float(row["dBZ_0H"]),
-            "Label_1H": str(row["Label_1H"]),
-            "dBZ_1H": float(row["dBZ_1H"]),
-            "Label_2H": str(row["Label_2H"]),
-            "dBZ_2H": float(row["dBZ_2H"]),
-            "Label_3H": str(row["Label_3H"]),
-            "dBZ_3H": float(row["dBZ_3H"]),
-        }
-    return index
+def load_ground_truth_df() -> pd.DataFrame:
+    """Nạp bảng tra cứu nhãn thực tế cho toàn bộ 52.579 mẫu 6 tháng (hoặc Test_Set_6M.csv)."""
+    if os.path.exists(DATA_GZ_PATH):
+        df = pd.read_csv(DATA_GZ_PATH, compression="gzip")
+    elif os.path.exists(DATA_CSV_PATH):
+        df = pd.read_csv(DATA_CSV_PATH)
+        df["stem"] = df["File_Name"].astype(str).apply(extract_radar_stem)
+        df["Split"] = "Test"
+    else:
+        return pd.DataFrame()
+    return df.drop_duplicates(subset=["stem"]).set_index("stem")
+
+
+def lookup_ground_truth(gt_df: pd.DataFrame, stem: str) -> Optional[dict]:
+    if gt_df.empty or stem not in gt_df.index:
+        return None
+    row = gt_df.loc[stem]
+    return {
+        "Datetime": str(row["Datetime"]),
+        "dBZ_0H": float(row["dBZ_0H"]),
+        "Label_1H": str(row["Label_1H"]),
+        "dBZ_1H": float(row["dBZ_1H"]),
+        "Label_2H": str(row["Label_2H"]),
+        "dBZ_2H": float(row["dBZ_2H"]),
+        "Label_3H": str(row["Label_3H"]),
+        "dBZ_3H": float(row["dBZ_3H"]),
+        "Split": str(row["Split"]) if "Split" in row else "Test",
+    }
 
 
 @st.cache_data
@@ -439,7 +449,7 @@ st.sidebar.markdown("---")
 st.sidebar.subheader("2. Chọn Nguồn Ảnh Radar Đầu Vào")
 
 samples_manifest = load_samples_manifest()
-gt_index = load_ground_truth_index()
+gt_df = load_ground_truth_df()
 
 input_mode = st.sidebar.radio(
     "Chế độ nhập liệu:",
@@ -480,7 +490,8 @@ else:
         sorted_files = sorted(uploaded_files, key=lambda f: f.name)[-4:]
         for uf in sorted_files:
             stem = extract_radar_stem(uf.name)
-            dt_str = gt_index[stem]["Datetime"] if stem in gt_index else format_stem_datetime(stem)
+            found_gt = lookup_ground_truth(gt_df, stem)
+            dt_str = found_gt["Datetime"] if found_gt is not None else format_stem_datetime(stem)
             frames_data.append(
                 {
                     "image": Image.open(uf).convert("RGB"),
@@ -561,10 +572,14 @@ else:
 
     # Tra cứu Kết quả thực tế (Ground Truth) khớp đúng hạn T+1H / T+2H / T+3H của mô hình đang chọn
     gt_record = None
+    gt_split_label = "Tập Test độc lập"
     if selected_case_meta is not None:
         gt_record = selected_case_meta["ground_truth"]
-    elif target_stem in gt_index:
-        gt_record = gt_index[target_stem]
+    else:
+        gt_record = lookup_ground_truth(gt_df, target_stem)
+        if gt_record is not None:
+            split_map = {"Test": "Tập Test độc lập", "Val": "Tập Validation", "Train": "Tập Train"}
+            gt_split_label = split_map.get(gt_record.get("Split", "Test"), "Dữ liệu 6 tháng")
 
     gt_idx: Optional[int] = None
     gt_vi: Optional[str] = None
@@ -614,7 +629,7 @@ else:
             st.markdown(
                 f"""
             <div class="result-box {box_cls}">
-                <div class="box-kicker">🎯 Kết Quả Thực Tế (Đối chiếu tập Test 6M)</div>
+                <div class="box-kicker">🎯 Kết Quả Thực Tế ({gt_split_label})</div>
                 <div class="box-value">{gt_vi} ({gt_dbz:.2f} dBZ)</div>
                 <p class="box-sub"><b>Đánh giá:</b> {verdict_html}<br>Mã quét mục tiêu: <code>{target_stem}</code> ({target_frame['datetime']})</p>
             </div>
@@ -627,7 +642,7 @@ else:
             <div class="result-box result-box-neutral">
                 <div class="box-kicker">🎯 Kết Quả Thực Tế</div>
                 <div class="box-value" style="font-size:1.25rem;">Chưa có nhãn đối chiếu</div>
-                <p class="box-sub">Ảnh tải lên (<code>{target_stem}</code>) không nằm trong bảng nhãn <code>Test_Set_6M.csv</code>.</p>
+                <p class="box-sub">Ảnh tải lên (<code>{target_stem}</code>) không nằm trong bộ dữ liệu 52.579 mẫu của đồ án.</p>
             </div>
             """,
                 unsafe_allow_html=True,
