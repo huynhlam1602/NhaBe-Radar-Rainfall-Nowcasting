@@ -61,41 +61,41 @@ CLASS_DESCRIPTIONS = [
 ]
 
 MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
-    "ConvNeXt-Base | Hạn T+2H (Kỷ lục 87.54% - Khuyên dùng)": {
+    "ConvNeXt-Base | T+2H": {
         "file_id": "1jqitJEGHEcTI_FnCqu2HtoZpF7t6mjw1",
         "filename": "best_convnext_base_2h.pth",
         "arch": "convnext_base.fb_in22k_ft_in1k",
         "horizon_col": "Label_2H",
         "dbz_col": "dBZ_2H",
         "horizon_label": "T+2H (Sau 2 giờ)",
-        "summary": "Độ chính xác cao nhất đồ án (86.82% thô → 87.54% sau lọc mượt), bắt trúng 100% dông bão.",
+        "summary": "Độ chính xác đạt 86.82% (thô) và 87.54% (sau lọc mượt); phát hiện 100% dông bão.",
     },
-    "ConvNeXt-Small | Hạn T+1H (Ngắn hạn 1 Giờ)": {
+    "ConvNeXt-Small | T+1H": {
         "file_id": "1Qd1ZtiFSxjyb6vWEJwlFZevoU7OCqYo3",
         "filename": "best_convnext_small_1h.pth",
         "arch": "convnext_small.fb_in22k_ft_in1k",
         "horizon_col": "Label_1H",
         "dbz_col": "dBZ_1H",
         "horizon_label": "T+1H (Sau 1 giờ)",
-        "summary": "Nhẹ hơn 44% so với Base; dự báo siêu ngắn hạn T+1H đạt 85.87% Accuracy.",
+        "summary": "Nhẹ hơn 44% tham số so với Base; dự báo ngắn hạn T+1H đạt 85.87% Accuracy.",
     },
-    "ConvNeXt-Small | Hạn T+2H (Mô hình Đề xuất nhẹ)": {
+    "ConvNeXt-Small | T+2H": {
         "file_id": "1-lfc2jseTWuELR2JYqvhEy5UoKXJABf8",
         "filename": "best_convnext_small_2h.pth",
         "arch": "convnext_small.fb_in22k_ft_in1k",
         "horizon_col": "Label_2H",
         "dbz_col": "dBZ_2H",
         "horizon_label": "T+2H (Sau 2 giờ)",
-        "summary": "Mô hình đề xuất cân bằng tốc độ/độ chính xác (86.19% Accuracy, 97.1% bắt bão).",
+        "summary": "Mô hình đề xuất cân bằng tốc độ và độ chính xác (86.19% Accuracy, 97.1% bắt bão).",
     },
-    "ConvNeXt-Small | Hạn T+3H (Trung hạn 3 Giờ)": {
+    "ConvNeXt-Small | T+3H": {
         "file_id": "1JX5v_xNmjkB8rhfGwHXZGfNN9An8a2Aq",
         "filename": "best_convnext_small_3h.pth",
         "arch": "convnext_small.fb_in22k_ft_in1k",
         "horizon_col": "Label_3H",
         "dbz_col": "dBZ_3H",
         "horizon_label": "T+3H (Sau 3 giờ)",
-        "summary": "Dự báo mở rộng hạn T+3H đạt 81.08% Accuracy, phản ánh vòng đời suy giảm mây đối lưu.",
+        "summary": "Dự báo mở rộng hạn T+3H đạt 81.08% Accuracy.",
     },
 }
 
@@ -440,7 +440,7 @@ model_cfg = MODEL_REGISTRY[selected_model_key]
 st.sidebar.caption(f"ℹ️ {model_cfg['summary']}")
 
 use_smoothing = st.sidebar.checkbox(
-    "✨ Bật Bộ Lọc Mượt Xác Suất (Ý tưởng của Lâm)",
+    "Bật Bộ lọc mượt xác suất theo thời gian",
     value=True,
     help="Tính trung bình có trọng số suy giảm qua chuỗi tối đa 4 ảnh liên tiếp: 0.4·P(t) + 0.3·P(t-1) + 0.2·P(t-2) + 0.1·P(t-3).",
 )
@@ -522,7 +522,7 @@ if not frames_data:
         st.markdown(
             """
         <div class="metric-card">
-            <h4>✨ Lọc Mượt Xác Suất (Lâm)</h4>
+            <h4>Lọc Mượt Xác Suất</h4>
             <p style="font-size: 1.35rem; font-weight: 800; color: #059669;">87.54% Accuracy</p>
             <p style="font-size: 0.85rem; color: #64748b;">Triệt tiêu 26.8% rung lắc nhãn (Flip Rate 32.99% → 24.16%)</p>
         </div>
@@ -697,11 +697,11 @@ else:
                 st.progress(float(pval))
 
     # --------------------------------------------------------------------------
-    # TẦNG 3: 2 TAB CHUYÊN SÂU [GRAD-CAM XAI]  |  [BỘ LỌC MƯỢT CỦA LÂM]
+    # TẦNG 3: 2 TAB CHUYÊN SÂU [GRAD-CAM XAI]  |  [BỘ LỌC MƯỢT XÁC SUẤT]
     # --------------------------------------------------------------------------
     st.markdown("---")
     tab_xai, tab_smooth = st.tabs(
-        ["🔥 Giải Thích AI (Grad-CAM XAI)", "✨ Bộ Lọc Mượt Xác Suất (Đóng Góp Của Lâm)"]
+        ["Giải Thích AI (Grad-CAM XAI)", "Bộ Lọc Mượt Xác Suất (Temporal Smoothing)"]
     )
 
     with tab_xai:
@@ -748,7 +748,7 @@ else:
             )
         else:
             if not use_smoothing:
-                st.info("⚠️ Công tắc **Bật Bộ Lọc Mượt** ở thanh bên trái đang TẮT — bên dưới là bảng đối chiếu để cậu thấy sự khác biệt nếu bật lọc.")
+                st.info("Công tắc **Bật Bộ lọc mượt xác suất** ở thanh bên trái đang TẮT — bên dưới là bảng đối chiếu để quan sát sự khác biệt nếu kích hoạt lọc mượt.")
 
             # Hiển thị chuỗi các khung ảnh đã dùng
             st.markdown(f"**Chuỗi {len(frames_data)} khung radar liên tiếp đã nạp (từ cũ nhất → mới nhất t):**")
