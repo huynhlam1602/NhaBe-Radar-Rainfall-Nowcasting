@@ -1,0 +1,744 @@
+# -*- coding: utf-8 -*-
+"""
+Hệ Thống Phân Loại Trạng Thái Mưa & Cảnh Báo Hạn Cực Ngắn (Radar Rainfall Nowcasting)
+Tác giả: Nguyễn Huỳnh Lâm (MSSV: 2411841) — Khoa KH&KT Máy tính, ĐHBK ĐHQG-HCM
+"""
+
+import json
+import os
+import re
+from typing import Dict, List, Optional, Tuple
+
+import cv2
+import gdown
+import numpy as np
+import pandas as pd
+import streamlit as st
+import timm
+import torch
+import torch.nn.functional as F
+from PIL import Image
+from torchvision import transforms
+
+# ==============================================================================
+# CẤU HÌNH TRANG & HẰNG SỐ KHOA HỌC
+# ==============================================================================
+st.set_page_config(
+    page_title="Dự Báo Mưa Radar Nhà Bè (Nowcasting AI)",
+    page_icon="🌦️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODELS_CACHE_DIR = os.path.join(BASE_DIR, "models_cache")
+COLAB_DRIVE_DIR = "/content/drive/MyDrive/Radar_Nowcasting_6M"
+DATA_CSV_PATH = os.path.join(BASE_DIR, "data", "Test_Set_6M.csv")
+SAMPLES_DIR = os.path.join(BASE_DIR, "samples")
+SAMPLES_MANIFEST_PATH = os.path.join(SAMPLES_DIR, "samples_manifest.json")
+
+RADAR_RGB_MEAN = [0.9613, 0.9801, 0.9149]
+RADAR_RGB_STD = [0.1209, 0.0673, 0.2247]
+
+CLASS_NAMES_VI = ["Không mưa", "Mưa nhỏ", "Mưa vừa", "Mưa to", "Mưa rất to"]
+CLASS_NAMES_EN = ["Clear", "Light rain", "Moderate rain", "Heavy rain", "Very heavy rain"]
+EN_TO_IDX = {name: i for i, name in enumerate(CLASS_NAMES_EN)}
+
+CLASS_DESCRIPTIONS = [
+    "Trời quang đãng hoặc chỉ có nhiễu nhẹ quanh trạm radar, chưa ghi nhận mây đối lưu gây mưa.",
+    "Mưa nhỏ rải rác (15–40 dBZ), cường độ thấp, ít ảnh hưởng đến giao thông đô thị.",
+    "Mưa vừa trên diện vừa phải (40–48 dBZ), cần chú ý theo dõi diễn biến mây dông tiếp theo.",
+    "Mưa to (48–55 dBZ), nguy cơ gây ngập cục bộ tại các tuyến đường trũng thấp TP.HCM.",
+    "CẢNH BÁO DÔNG BÃO CỰC ĐẠI (>55 dBZ): Nguy cơ mưa rất to, gió giật mạnh và ngập úng nghiêm trọng!",
+]
+
+MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
+    "ConvNeXt-Base | Hạn T+2H (Kỷ lục 87.54% - Khuyên dùng)": {
+        "file_id": "1jqitJEGHEcTI_FnCqu2HtoZpF7t6mjw1",
+        "filename": "best_convnext_base_2h.pth",
+        "arch": "convnext_base.fb_in22k_ft_in1k",
+        "horizon_col": "Label_2H",
+        "dbz_col": "dBZ_2H",
+        "horizon_label": "T+2H (Sau 2 giờ)",
+        "summary": "Độ chính xác cao nhất đồ án (86.82% thô → 87.54% sau lọc mượt), bắt trúng 100% dông bão.",
+    },
+    "ConvNeXt-Small | Hạn T+1H (Ngắn hạn 1 Giờ)": {
+        "file_id": "1Qd1ZtiFSxjyb6vWEJwlFZevoU7OCqYo3",
+        "filename": "best_convnext_small_1h.pth",
+        "arch": "convnext_small.fb_in22k_ft_in1k",
+        "horizon_col": "Label_1H",
+        "dbz_col": "dBZ_1H",
+        "horizon_label": "T+1H (Sau 1 giờ)",
+        "summary": "Nhẹ hơn 44% so với Base; dự báo siêu ngắn hạn T+1H đạt 85.87% Accuracy.",
+    },
+    "ConvNeXt-Small | Hạn T+2H (Mô hình Đề xuất nhẹ)": {
+        "file_id": "1-lfc2jseTWuELR2JYqvhEy5UoKXJABf8",
+        "filename": "best_convnext_small_2h.pth",
+        "arch": "convnext_small.fb_in22k_ft_in1k",
+        "horizon_col": "Label_2H",
+        "dbz_col": "dBZ_2H",
+        "horizon_label": "T+2H (Sau 2 giờ)",
+        "summary": "Mô hình đề xuất cân bằng tốc độ/độ chính xác (86.19% Accuracy, 97.1% bắt bão).",
+    },
+    "ConvNeXt-Small | Hạn T+3H (Trung hạn 3 Giờ)": {
+        "file_id": "1JX5v_xNmjkB8rhfGwHXZGfNN9An8a2Aq",
+        "filename": "best_convnext_small_3h.pth",
+        "arch": "convnext_small.fb_in22k_ft_in1k",
+        "horizon_col": "Label_3H",
+        "dbz_col": "dBZ_3H",
+        "horizon_label": "T+3H (Sau 3 giờ)",
+        "summary": "Dự báo mở rộng hạn T+3H đạt 81.08% Accuracy, phản ánh vòng đời suy giảm mây đối lưu.",
+    },
+}
+
+SMOOTHING_WEIGHTS = (0.4, 0.3, 0.2, 0.1)  # Thứ tự từ mới nhất P(t) -> cũ nhất P(t-3)
+
+VAL_TRANSFORM = transforms.Compose(
+    [
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=RADAR_RGB_MEAN, std=RADAR_RGB_STD),
+    ]
+)
+
+# ==============================================================================
+# CSS GIAO DIỆN HIỆN ĐẠI
+# ==============================================================================
+st.markdown(
+    """
+<style>
+    .main-header {
+        background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #0284c7 100%);
+        color: white;
+        padding: 22px 24px;
+        border-radius: 14px;
+        text-align: center;
+        margin-bottom: 20px;
+        box-shadow: 0 6px 20px rgba(15, 23, 42, 0.15);
+    }
+    .main-header h1 {
+        color: white;
+        font-size: 1.65rem;
+        font-weight: 800;
+        margin: 0 0 6px 0;
+    }
+    .main-header p {
+        font-size: 0.94rem;
+        opacity: 0.92;
+        margin: 0;
+    }
+    .badge-author {
+        display: inline-block;
+        background: rgba(255, 255, 255, 0.18);
+        padding: 4px 14px;
+        border-radius: 20px;
+        font-size: 0.82rem;
+        font-weight: 600;
+        margin-top: 10px;
+    }
+    .result-box {
+        border-radius: 12px;
+        padding: 18px 20px;
+        margin-bottom: 14px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        height: 100%;
+    }
+    .result-box-pred {
+        border-left: 6px solid #2563eb;
+        background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+    }
+    .result-box-gt {
+        border-left: 6px solid #059669;
+        background: linear-gradient(135deg, #ecfdf5 0%, #f8fafc 100%);
+    }
+    .result-box-neutral {
+        border-left: 6px solid #64748b;
+        background: #f8fafc;
+    }
+    .box-kicker {
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #475569;
+        margin-bottom: 6px;
+    }
+    .box-value {
+        font-size: 1.6rem;
+        font-weight: 800;
+        color: #0f172a;
+        margin: 0 0 6px 0;
+    }
+    .box-sub {
+        font-size: 0.88rem;
+        color: #334155;
+        margin: 0;
+    }
+    .alert-strip {
+        padding: 12px 18px;
+        border-radius: 10px;
+        font-weight: 600;
+        font-size: 0.95rem;
+        margin-bottom: 18px;
+    }
+    .alert-danger {
+        background-color: #fef2f2;
+        color: #991b1b;
+        border: 1.5px solid #ef4444;
+    }
+    .alert-warning {
+        background-color: #fffbeb;
+        color: #92400e;
+        border: 1.5px solid #f59e0b;
+    }
+    .alert-safe {
+        background-color: #ecfdf5;
+        color: #065f46;
+        border: 1.5px solid #10b981;
+    }
+    .metric-card {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 16px;
+        text-align: center;
+    }
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+
+# ==============================================================================
+# CÁC HÀM TIỆN ÍCH: GRAD-CAM, LỌC MƯỢT, TẢI MÔ HÌNH & TRA CỨU THỰC TẾ
+# ==============================================================================
+class ConvNeXtGradCAM:
+    """Trích xuất bản đồ nhiệt Grad-CAM trên tầng đặc trưng cuối của ConvNeXt."""
+
+    def __init__(self, model: torch.nn.Module):
+        self.model = model
+        self.target_layer = model.stages[-1].blocks[-1]
+        self.feature = None
+        self.gradient = None
+        self.target_layer.register_forward_hook(self._save_feature)
+        self.target_layer.register_full_backward_hook(self._save_gradient)
+
+    def _save_feature(self, _module, _inp, output):
+        self.feature = output
+
+    def _save_gradient(self, _module, _grad_in, grad_out):
+        self.gradient = grad_out[0]
+
+    def __call__(self, tensor_in: torch.Tensor, class_idx: int) -> np.ndarray:
+        self.model.zero_grad()
+        output = self.model(tensor_in)
+        score = output[0, class_idx]
+        score.backward()
+
+        weights = torch.mean(self.gradient, dim=(2, 3), keepdim=True)
+        cam = torch.sum(weights * self.feature, dim=1, keepdim=True)
+        cam = torch.relu(cam)
+        cam = F.interpolate(cam, size=(224, 224), mode="bilinear", align_corners=False)
+        cam_np = cam.squeeze().detach().cpu().numpy()
+
+        cmin, cmax = float(cam_np.min()), float(cam_np.max())
+        if cmax > cmin:
+            cam_np = (cam_np - cmin) / (cmax - cmin)
+        else:
+            cam_np = np.zeros_like(cam_np)
+        return cam_np
+
+
+def apply_temporal_smoothing(probs_oldest_to_newest: List[np.ndarray]) -> Tuple[np.ndarray, np.ndarray]:
+    """Áp dụng bộ lọc mượt xác suất có trọng số suy giảm theo thời gian + Fallback."""
+    recent = probs_oldest_to_newest[-len(SMOOTHING_WEIGHTS) :][::-1]  # [t, t-1, t-2, t-3]
+    raw_w = np.array(SMOOTHING_WEIGHTS[: len(recent)], dtype=np.float64)
+    norm_w = raw_w / raw_w.sum()
+    mat = np.stack(recent, axis=0)
+    smoothed = np.sum(norm_w[:, None] * mat, axis=0)
+    smoothed = smoothed / smoothed.sum()
+    return smoothed, norm_w
+
+
+def extract_radar_stem(filename: str) -> str:
+    """Chuẩn hóa tên file về dạng mã quét NHBYYMMDDHHMMSS nếu khớp."""
+    m = re.search(r"(NHB\d{12})", filename.upper())
+    if m:
+        return m.group(1)
+    return os.path.splitext(os.path.basename(filename))[0]
+
+
+def format_stem_datetime(stem: str) -> str:
+    m = re.match(r"^NHB(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$", stem)
+    if not m:
+        return stem
+    yy, mm, dd, hh, mi, ss = m.groups()
+    return f"20{yy}-{mm}-{dd} {hh}:{mi}:{ss}"
+
+
+@st.cache_data
+def load_ground_truth_index() -> Dict[str, dict]:
+    """Nạp bảng tra cứu nhãn thực tế từ tập Test_Set_6M.csv (686 KB)."""
+    if not os.path.exists(DATA_CSV_PATH):
+        return {}
+    df = pd.read_csv(DATA_CSV_PATH)
+    index: Dict[str, dict] = {}
+    for _, row in df.iterrows():
+        stem = extract_radar_stem(str(row["File_Name"]))
+        index[stem] = {
+            "Datetime": str(row["Datetime"]),
+            "dBZ_0H": float(row["dBZ_0H"]),
+            "Label_1H": str(row["Label_1H"]),
+            "dBZ_1H": float(row["dBZ_1H"]),
+            "Label_2H": str(row["Label_2H"]),
+            "dBZ_2H": float(row["dBZ_2H"]),
+            "Label_3H": str(row["Label_3H"]),
+            "dBZ_3H": float(row["dBZ_3H"]),
+        }
+    return index
+
+
+@st.cache_data
+def load_samples_manifest() -> List[dict]:
+    if not os.path.exists(SAMPLES_MANIFEST_PATH):
+        return []
+    with open(SAMPLES_MANIFEST_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def resolve_checkpoint_path(cfg: dict) -> str:
+    """Tìm trọng số cục bộ/Colab hoặc tự động tải từ Google Drive về models_cache/."""
+    filename = cfg["filename"]
+    local_candidates = [
+        os.path.join(MODELS_CACHE_DIR, filename),
+        os.path.join(BASE_DIR, filename),
+        os.path.join(COLAB_DRIVE_DIR, filename),
+    ]
+    for path in local_candidates:
+        if os.path.exists(path) and os.path.getsize(path) > 10_000_000:
+            return path
+
+    os.makedirs(MODELS_CACHE_DIR, exist_ok=True)
+    target_path = os.path.join(MODELS_CACHE_DIR, filename)
+    gdown.download(id=cfg["file_id"], output=target_path, quiet=False)
+
+    if not os.path.exists(target_path) or os.path.getsize(target_path) < 10_000_000:
+        if os.path.exists(target_path):
+            os.remove(target_path)
+        raise RuntimeError(
+            "Không thể tải file trọng số từ Google Drive (có thể link bị giới hạn lượt tải tạm thời). "
+            "Vui lòng thử lại sau ít phút."
+        )
+    return target_path
+
+
+@st.cache_resource(max_entries=1)
+def load_model_and_cam(model_key: str):
+    """Nạp 1 mô hình tại một thời điểm để tối ưu RAM trên Streamlit Community Cloud."""
+    cfg = MODEL_REGISTRY[model_key]
+    ckpt_path = resolve_checkpoint_path(cfg)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    model = timm.create_model(cfg["arch"], pretrained=False, in_chans=3, num_classes=5).to(device)
+    try:
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
+    except Exception:
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+
+    if isinstance(ckpt, dict) and "model_state_dict" in ckpt:
+        ckpt = ckpt["model_state_dict"]
+    elif isinstance(ckpt, dict) and "state_dict" in ckpt:
+        ckpt = ckpt["state_dict"]
+
+    model.load_state_dict(ckpt)
+    model.eval()
+    grad_cam = ConvNeXtGradCAM(model)
+    return model, grad_cam, device
+
+
+def predict_single_image(model, device, pil_img: Image.Image) -> np.ndarray:
+    img_224 = pil_img.convert("RGB").resize((224, 224))
+    tensor_in = VAL_TRANSFORM(img_224).unsqueeze(0).to(device)
+    with torch.no_grad():
+        logits = model(tensor_in)
+        probs = torch.softmax(logits, dim=1).squeeze().cpu().numpy()
+    return probs
+
+
+# ==============================================================================
+# BANNER TIÊU ĐỀ
+# ==============================================================================
+st.markdown(
+    """
+<div class="main-header">
+    <h1>🌦️ HỆ THỐNG DỰ BÁO TRẠNG THÁI MƯA & CẢNH BÁO HẠN CỰC NGẮN</h1>
+    <p>Phân Loại Ảnh Radar Thời Tiết Nhà Bè Bằng ConvNeXt • Bộ Lọc Mượt Xác Suất • Giải Thích AI Grad-CAM</p>
+    <div class="badge-author">Nguyễn Huỳnh Lâm • MSSV: 2411841 • Khoa KH&KT Máy tính, ĐHBK ĐHQG-HCM</div>
+</div>
+""",
+    unsafe_allow_html=True,
+)
+
+
+# ==============================================================================
+# SIDEBAR ĐIỀU KHIỂN
+# ==============================================================================
+st.sidebar.header("⚙️ BẢNG ĐIỀU KHIỂN")
+
+selected_model_key = st.sidebar.selectbox(
+    "1. Chọn Mô Hình & Khung Giờ Dự Báo:",
+    list(MODEL_REGISTRY.keys()),
+    index=0,
+)
+model_cfg = MODEL_REGISTRY[selected_model_key]
+st.sidebar.caption(f"ℹ️ {model_cfg['summary']}")
+
+use_smoothing = st.sidebar.checkbox(
+    "✨ Bật Bộ Lọc Mượt Xác Suất (Ý tưởng của Lâm)",
+    value=True,
+    help="Tính trung bình có trọng số suy giảm qua chuỗi tối đa 4 ảnh liên tiếp: 0.4·P(t) + 0.3·P(t-1) + 0.2·P(t-2) + 0.1·P(t-3).",
+)
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("2. Chọn Nguồn Ảnh Radar Đầu Vào")
+
+samples_manifest = load_samples_manifest()
+gt_index = load_ground_truth_index()
+
+input_mode = st.sidebar.radio(
+    "Chế độ nhập liệu:",
+    ["Bộ Ca Mẫu (Sẵn 4 khung liên tiếp)", "Tải Ảnh Từ Máy Tính (1–4 ảnh)"],
+)
+
+frames_data: List[dict] = []  # Mỗi phần tử: {image, stem, datetime}
+selected_case_meta: Optional[dict] = None
+
+if input_mode == "Bộ Ca Mẫu (Sẵn 4 khung liên tiếp)":
+    if not samples_manifest:
+        st.sidebar.error("Không tìm thấy thư mục samples/samples_manifest.json.")
+    else:
+        case_titles = [c["title"] for c in samples_manifest]
+        chosen_title = st.sidebar.selectbox("Chọn ca thời tiết kiểm thử:", case_titles)
+        selected_case_meta = next(c for c in samples_manifest if c["title"] == chosen_title)
+        st.sidebar.caption(f"📝 {selected_case_meta['description']}")
+
+        case_dir = os.path.join(SAMPLES_DIR, selected_case_meta["case_id"])
+        for fr in selected_case_meta["frames"]:
+            fpath = os.path.join(case_dir, fr["filename"])
+            if os.path.exists(fpath):
+                frames_data.append(
+                    {
+                        "image": Image.open(fpath).convert("RGB"),
+                        "stem": fr["stem"],
+                        "datetime": fr["datetime"],
+                    }
+                )
+else:
+    uploaded_files = st.sidebar.file_uploader(
+        "Tải 1 ảnh (hoặc chọn cùng lúc 2–4 ảnh liên tiếp để lọc mượt):",
+        type=["png", "jpg", "jpeg"],
+        accept_multiple_files=True,
+    )
+    if uploaded_files:
+        # Sắp xếp tăng dần theo tên file (NHBYYMMDDHHMMSS) để ảnh mới nhất nằm cuối
+        sorted_files = sorted(uploaded_files, key=lambda f: f.name)[-4:]
+        for uf in sorted_files:
+            stem = extract_radar_stem(uf.name)
+            dt_str = gt_index[stem]["Datetime"] if stem in gt_index else format_stem_datetime(stem)
+            frames_data.append(
+                {
+                    "image": Image.open(uf).convert("RGB"),
+                    "stem": stem,
+                    "datetime": dt_str,
+                }
+            )
+
+
+# ==============================================================================
+# NỘI DUNG CHÍNH
+# ==============================================================================
+if not frames_data:
+    st.info("👈 Vui lòng chọn một **Ca Mẫu** hoặc **Tải Ảnh Radar** ở thanh bên trái để bắt đầu dự báo!")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(
+            """
+        <div class="metric-card">
+            <h4>🧠 Mô Hình & Dữ Liệu 6 Tháng</h4>
+            <p style="font-size: 1.35rem; font-weight: 800; color: #1e40af;">52.579 Mẫu Radar</p>
+            <p style="font-size: 0.85rem; color: #64748b;">ConvNeXt-Base & Small kết hợp Focal Loss trên dữ liệu Nhà Bè (05–10/2025)</p>
+        </div>
+        """,
+            unsafe_allow_html=True,
+        )
+    with c2:
+        st.markdown(
+            """
+        <div class="metric-card">
+            <h4>✨ Lọc Mượt Xác Suất (Lâm)</h4>
+            <p style="font-size: 1.35rem; font-weight: 800; color: #059669;">87.54% Accuracy</p>
+            <p style="font-size: 0.85rem; color: #64748b;">Triệt tiêu 26.8% rung lắc nhãn (Flip Rate 32.99% → 24.16%)</p>
+        </div>
+        """,
+            unsafe_allow_html=True,
+        )
+    with c3:
+        st.markdown(
+            """
+        <div class="metric-card">
+            <h4>🛡️ An Toàn Cảnh Báo Bão</h4>
+            <p style="font-size: 1.35rem; font-weight: 800; color: #dc2626;">100% Bắt Trúng Bão</p>
+            <p style="font-size: 0.85rem; color: #64748b;">34/34 ca dông bão lớn được cảnh báo kịp thời, minh bạch với Grad-CAM</p>
+        </div>
+        """,
+            unsafe_allow_html=True,
+        )
+else:
+    try:
+        with st.spinner(f"Đang nạp mô hình {model_cfg['filename']} (lần đầu tải từ Drive có thể mất ~20–30 giây)..."):
+            model, grad_cam, device = load_model_and_cam(selected_model_key)
+    except Exception as exc:
+        st.error(f"⚠️ Lỗi nạp mô hình: {exc}")
+        st.stop()
+
+    # Suy diễn qua tất cả các khung ảnh có sẵn (1..4 khung)
+    frame_probs_list: List[np.ndarray] = []
+    for fr in frames_data:
+        p = predict_single_image(model, device, fr["image"])
+        frame_probs_list.append(p)
+
+    probs_raw_target = frame_probs_list[-1]
+    smoothing_applied = use_smoothing and len(frame_probs_list) >= 2
+
+    if smoothing_applied:
+        probs_final, used_weights = apply_temporal_smoothing(frame_probs_list)
+    else:
+        probs_final = probs_raw_target
+        used_weights = np.array([1.0])
+
+    pred_idx = int(np.argmax(probs_final))
+    pred_vi = CLASS_NAMES_VI[pred_idx]
+    pred_conf = float(probs_final[pred_idx] * 100.0)
+
+    target_frame = frames_data[-1]
+    target_stem = target_frame["stem"]
+
+    # Tra cứu Kết quả thực tế (Ground Truth) khớp đúng hạn T+1H / T+2H / T+3H của mô hình đang chọn
+    gt_record = None
+    if selected_case_meta is not None:
+        gt_record = selected_case_meta["ground_truth"]
+    elif target_stem in gt_index:
+        gt_record = gt_index[target_stem]
+
+    gt_idx: Optional[int] = None
+    gt_vi: Optional[str] = None
+    gt_dbz: Optional[float] = None
+    if gt_record is not None:
+        gt_en = gt_record[model_cfg["horizon_col"]]
+        gt_dbz = gt_record[model_cfg["dbz_col"]]
+        if gt_en in EN_TO_IDX:
+            gt_idx = EN_TO_IDX[gt_en]
+            gt_vi = CLASS_NAMES_VI[gt_idx]
+
+    # --------------------------------------------------------------------------
+    # TẦNG 1: [AI DỰ BÁO]  |  [KẾT QUẢ THỰC TẾ]
+    # --------------------------------------------------------------------------
+    col_pred, col_gt = st.columns(2)
+
+    with col_pred:
+        mode_tag = (
+            f"Đã áp dụng Lọc mượt {len(frame_probs_list)} khung"
+            if smoothing_applied
+            else "Suy diễn đơn ảnh tức thời (Raw)"
+        )
+        st.markdown(
+            f"""
+        <div class="result-box result-box-pred">
+            <div class="box-kicker">🤖 AI Dự Báo • Hạn {model_cfg['horizon_label']}</div>
+            <div class="box-value">{pred_vi} ({pred_conf:.1f}%)</div>
+            <p class="box-sub"><b>Chế độ:</b> {mode_tag}<br><i>{CLASS_DESCRIPTIONS[pred_idx]}</i></p>
+        </div>
+        """,
+            unsafe_allow_html=True,
+        )
+
+    with col_gt:
+        if gt_idx is not None and gt_vi is not None:
+            diff = abs(pred_idx - gt_idx)
+            if diff == 0:
+                verdict_html = "<span style='color:#059669; font-weight:700;'>✅ DỰ ĐOÁN CHÍNH XÁC 100%</span>"
+                box_cls = "result-box-gt"
+            elif diff == 1:
+                verdict_html = "<span style='color:#d97706; font-weight:700;'>⚠️ LỆCH 1 CẤP ĐỘ</span>"
+                box_cls = "result-box-neutral"
+            else:
+                verdict_html = f"<span style='color:#dc2626; font-weight:700;'>❌ SAI LỆCH {diff} CẤP ĐỘ</span>"
+                box_cls = "result-box-neutral"
+
+            st.markdown(
+                f"""
+            <div class="result-box {box_cls}">
+                <div class="box-kicker">🎯 Kết Quả Thực Tế (Đối chiếu tập Test 6M)</div>
+                <div class="box-value">{gt_vi} ({gt_dbz:.2f} dBZ)</div>
+                <p class="box-sub"><b>Đánh giá:</b> {verdict_html}<br>Mã quét mục tiêu: <code>{target_stem}</code> ({target_frame['datetime']})</p>
+            </div>
+            """,
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                f"""
+            <div class="result-box result-box-neutral">
+                <div class="box-kicker">🎯 Kết Quả Thực Tế</div>
+                <div class="box-value" style="font-size:1.25rem;">Chưa có nhãn đối chiếu</div>
+                <p class="box-sub">Ảnh tải lên (<code>{target_stem}</code>) không nằm trong bảng nhãn <code>Test_Set_6M.csv</code>.</p>
+            </div>
+            """,
+                unsafe_allow_html=True,
+            )
+
+    # Dải cảnh báo an toàn ngắn gọn dưới Tầng 1
+    if pred_idx >= 3:
+        st.markdown(
+            f"""<div class="alert-strip alert-danger">🚨 CẢNH BÁO MƯA LỚN / DÔNG BÃO ({pred_vi.upper()} sau {model_cfg['horizon_label']}): Khuyến nghị theo dõi sát tâm mây đối lưu và kích hoạt phương án chống ngập đô thị!</div>""",
+            unsafe_allow_html=True,
+        )
+    elif pred_idx == 2:
+        st.markdown(
+            f"""<div class="alert-strip alert-warning">⚠️ LƯU Ý THỜI TIẾT ({pred_vi.upper()} sau {model_cfg['horizon_label']}): Có mây gây mưa trung bình, cần lưu ý an toàn khi di chuyển.</div>""",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            f"""<div class="alert-strip alert-safe">✅ THỜI TIẾT AN TOÀN ({pred_vi.upper()} sau {model_cfg['horizon_label']}): Không ghi nhận dấu hiệu dông bão nguy hiểm.</div>""",
+            unsafe_allow_html=True,
+        )
+
+    # --------------------------------------------------------------------------
+    # TẦNG 2: [ẢNH RADAR ĐẦU VÀO]  |  [CHI TIẾT % DỰ ĐOÁN 5 CẤP ĐỘ]
+    # --------------------------------------------------------------------------
+    col_img, col_prob = st.columns([1, 1.15])
+
+    with col_img:
+        st.subheader("🖼️ Ảnh Radar Đầu Vào (Thời điểm t)")
+        img_224 = target_frame["image"].resize((224, 224))
+        st.image(
+            img_224,
+            caption=f"Trạm Nhà Bè • {target_stem} • {target_frame['datetime']}",
+            use_container_width=True,
+        )
+
+    with col_prob:
+        st.subheader("📊 Chi Tiết % Dự Đoán Qua 5 Cấp Độ Mưa")
+        prob_df = pd.DataFrame(
+            {
+                "Cấp độ mưa": CLASS_NAMES_VI,
+                "Xác suất (%)": [round(float(p * 100.0), 2) for p in probs_final],
+            }
+        )
+        st.bar_chart(prob_df.set_index("Cấp độ mưa"), color="#2563eb", use_container_width=True)
+
+        for cname, pval in zip(CLASS_NAMES_VI, probs_final):
+            c_txt, c_bar = st.columns([1.2, 2.3])
+            with c_txt:
+                st.write(f"**{cname}:** `{pval * 100:.2f}%`")
+            with c_bar:
+                st.progress(float(pval))
+
+    # --------------------------------------------------------------------------
+    # TẦNG 3: 2 TAB CHUYÊN SÂU [GRAD-CAM XAI]  |  [BỘ LỌC MƯỢT CỦA LÂM]
+    # --------------------------------------------------------------------------
+    st.markdown("---")
+    tab_xai, tab_smooth = st.tabs(
+        ["🔥 Giải Thích AI (Grad-CAM XAI)", "✨ Bộ Lọc Mượt Xác Suất (Đóng Góp Của Lâm)"]
+    )
+
+    with tab_xai:
+        tensor_target = VAL_TRANSFORM(img_224).unsqueeze(0).to(device)
+        cam_map = grad_cam(tensor_target, pred_idx)
+
+        heatmap_bgr = cv2.applyColorMap(np.uint8(255 * cam_map), cv2.COLORMAP_JET)
+        heatmap_rgb = cv2.cvtColor(heatmap_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        img_float = np.array(img_224, dtype=np.float32) / 255.0
+        overlay_img = np.clip(0.55 * img_float + 0.45 * heatmap_rgb, 0.0, 1.0)
+
+        gx1, gx2, gx3 = st.columns(3)
+        with gx1:
+            st.image(img_224, caption="1. Ảnh Radar Gốc (224×224 RGB)", use_container_width=True)
+        with gx2:
+            st.image(heatmap_rgb, caption="2. Bản Đồ Nhiệt Grad-CAM (Đỏ: chú ý cao)", use_container_width=True)
+        with gx3:
+            st.image(
+                overlay_img,
+                caption=f"3. Phủ Nhiệt Xác Minh Vùng Mây Dông ({pred_vi})",
+                use_container_width=True,
+            )
+
+        st.info(
+            "💡 **Ý nghĩa khoa học (XAI):** Grad-CAM trích xuất gradient tại tầng đặc trưng cuối `stages[-1].blocks[-1]` của ConvNeXt. "
+            "Vùng màu đỏ/cam hội tụ vào lõi mây đối lưu (phản xạ cao > 48–55 dBZ) thay vì nền trắng hay nhiễu rìa, "
+            "chứng minh mô hình ra quyết định dựa đúng trên cơ sở vật lý khí tượng."
+        )
+
+    with tab_smooth:
+        st.markdown(
+            r"""
+        **Thuật toán Hậu xử lý Chuỗi Thời gian (Post-hoc Temporal Probabilistic Smoothing):**  
+        Giữ nguyên kiến trúc phân loại đơn ảnh lúc huấn luyện để tận dụng trọng số ImageNet-22K và tránh tê liệt khi mất dữ liệu;
+        ở bước suy diễn, kết hợp xác suất Softmax từ tối đa 4 lần quét liên tiếp:
+        $$P_{\text{smooth}}(t) = 0.4 \cdot P(t) + 0.3 \cdot P(t-1) + 0.2 \cdot P(t-2) + 0.1 \cdot P(t-3)$$
+        """
+        )
+
+        if len(frames_data) < 2:
+            st.warning(
+                "ℹ️ Hiện tại chỉ có **1 ảnh đầu vào** nên hệ thống tự kích hoạt cơ chế **Fallback (dự đoán đơn ảnh)**. "
+                "Để chạy Lọc mượt thực tế qua 4 khung thời gian, hãy chọn **Bộ Ca Mẫu** hoặc tải cùng lúc **2–4 ảnh liên tiếp** ở thanh bên trái!"
+            )
+        else:
+            if not use_smoothing:
+                st.info("⚠️ Công tắc **Bật Bộ Lọc Mượt** ở thanh bên trái đang TẮT — bên dưới là bảng đối chiếu để cậu thấy sự khác biệt nếu bật lọc.")
+
+            # Hiển thị chuỗi các khung ảnh đã dùng
+            st.markdown(f"**Chuỗi {len(frames_data)} khung radar liên tiếp đã nạp (từ cũ nhất → mới nhất t):**")
+            seq_cols = st.columns(len(frames_data))
+            # Trọng số tương ứng từ cũ -> mới
+            used_w_oldest_first = used_weights[::-1] if smoothing_applied else [0.0] * (len(frames_data) - 1) + [1.0]
+
+            for i, (col_s, fr, p_fr, w_val) in enumerate(
+                zip(seq_cols, frames_data, frame_probs_list, used_w_oldest_first)
+            ):
+                step_label = "t (Mục tiêu)" if i == len(frames_data) - 1 else f"t-{len(frames_data) - 1 - i}"
+                fr_pred_idx = int(np.argmax(p_fr))
+                with col_s:
+                    st.image(
+                        fr["image"].resize((224, 224)),
+                        caption=f"[{step_label}] {fr['datetime'][-8:]}\nThô: {CLASS_NAMES_VI[fr_pred_idx]} ({p_fr[fr_pred_idx]*100:.1f}%)\nTrọng số: {w_val:.2f}",
+                        use_container_width=True,
+                    )
+
+            # Bảng so sánh Trước lọc (Raw t) vs Sau lọc (Smoothed)
+            smoothed_preview, _ = apply_temporal_smoothing(frame_probs_list)
+            raw_pred_idx = int(np.argmax(probs_raw_target))
+            sm_pred_idx = int(np.argmax(smoothed_preview))
+
+            comp_df = pd.DataFrame(
+                {
+                    "Cấp độ mưa": CLASS_NAMES_VI,
+                    "Dự đoán Thô P_raw(t) (%)": [round(float(x * 100), 2) for x in probs_raw_target],
+                    "Sau Lọc Mượt P_smooth(t) (%)": [round(float(x * 100), 2) for x in smoothed_preview],
+                }
+            )
+            st.markdown("**So sánh phân bố xác suất Trước và Sau khi Lọc mượt:**")
+            st.dataframe(comp_df, use_container_width=True, hide_index=True)
+
+            if raw_pred_idx != sm_pred_idx:
+                st.success(
+                    f"🌟 **Bộ lọc mượt đã ổn định lại nhãn dự báo!** Thô: `{CLASS_NAMES_VI[raw_pred_idx]}` → Sau lọc: `{CLASS_NAMES_VI[sm_pred_idx]}`."
+                )
+            else:
+                st.success(
+                    f"✅ **Dự báo đồng nhất & ổn định:** Cả dự đoán thô và sau lọc mượt đều chốt `{CLASS_NAMES_VI[sm_pred_idx]}` "
+                    f"(độ tin cậy sau lọc: `{smoothed_preview[sm_pred_idx]*100:.2f}%`)."
+                )

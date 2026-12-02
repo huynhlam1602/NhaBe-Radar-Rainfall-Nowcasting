@@ -1,0 +1,266 @@
+[
+  {
+    "case_id": "case_01_very_heavy_rain",
+    "title": "Ca 1: Dông bão cực mạnh (Mưa rất to - 15/09/2025)",
+    "description": "Khối mây đối lưu cực đại (>55 dBZ) tiến sát khu vực TP.HCM.",
+    "target_stem": "NHB250915080303",
+    "frames": [
+      {
+        "stem": "NHB250915075008",
+        "filename": "NHB250915075008.png",
+        "datetime": "2025-09-15 07:50:08",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 50.48
+      },
+      {
+        "stem": "NHB250915075303",
+        "filename": "NHB250915075303.png",
+        "datetime": "2025-09-15 07:53:03",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 53.45
+      },
+      {
+        "stem": "NHB250915080009",
+        "filename": "NHB250915080009.png",
+        "datetime": "2025-09-15 08:00:09",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 49.65
+      },
+      {
+        "stem": "NHB250915080303",
+        "filename": "NHB250915080303.png",
+        "datetime": "2025-09-15 08:03:03",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 53.11
+      }
+    ],
+    "ground_truth": {
+      "Label_1H": "Heavy rain",
+      "dBZ_1H": 51.53,
+      "Label_2H": "Very heavy rain",
+      "dBZ_2H": 57.92,
+      "Label_3H": "Heavy rain",
+      "dBZ_3H": 52.05
+    }
+  },
+  {
+    "case_id": "case_02_heavy_rain",
+    "title": "Ca 2: Mưa to diện rộng (Dải đối lưu - 20/10/2025)",
+    "description": "Dải phản xạ vô tuyến mạnh gây mưa to kéo dài nhiều giờ.",
+    "target_stem": "NHB251020093007",
+    "frames": [
+      {
+        "stem": "NHB251020091304",
+        "filename": "NHB251020091304.png",
+        "datetime": "2025-10-20 09:13:04",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 54.02
+      },
+      {
+        "stem": "NHB251020092007",
+        "filename": "NHB251020092007.png",
+        "datetime": "2025-10-20 09:20:07",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 51.88
+      },
+      {
+        "stem": "NHB251020092304",
+        "filename": "NHB251020092304.png",
+        "datetime": "2025-10-20 09:23:04",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 54.65
+      },
+      {
+        "stem": "NHB251020093007",
+        "filename": "NHB251020093007.png",
+        "datetime": "2025-10-20 09:30:07",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 53.04
+      }
+    ],
+    "ground_truth": {
+      "Label_1H": "Heavy rain",
+      "dBZ_1H": 52.93,
+      "Label_2H": "Heavy rain",
+      "dBZ_2H": 51.33,
+      "Label_3H": "Heavy rain",
+      "dBZ_3H": 52.44
+    }
+  },
+  {
+    "case_id": "case_03_moderate_rain",
+    "title": "Ca 3: Mưa vừa chuyển biến (14/10/2025)",
+    "description": "Mây dông trung bình tại T+1H/2H và mạnh dần lên Mưa to tại T+3H.",
+    "target_stem": "NHB251014035304",
+    "frames": [
+      {
+        "stem": "NHB251014034007",
+        "filename": "NHB251014034007.png",
+        "datetime": "2025-10-14 03:40:07",
+        "label_0h": "Light rain",
+        "dbz_0h": 39.48
+      },
+      {
+        "stem": "NHB251014034304",
+        "filename": "NHB251014034304.png",
+        "datetime": "2025-10-14 03:43:04",
+        "label_0h": "Light rain",
+        "dbz_0h": 36.58
+      },
+      {
+        "stem": "NHB251014035008",
+        "filename": "NHB251014035008.png",
+        "datetime": "2025-10-14 03:50:08",
+        "label_0h": "Moderate rain",
+        "dbz_0h": 40.17
+      },
+      {
+        "stem": "NHB251014035304",
+        "filename": "NHB251014035304.png",
+        "datetime": "2025-10-14 03:53:04",
+        "label_0h": "Light rain",
+        "dbz_0h": 36.05
+      }
+    ],
+    "ground_truth": {
+      "Label_1H": "Moderate rain",
+      "dBZ_1H": 40.32,
+      "Label_2H": "Moderate rain",
+      "dBZ_2H": 46.51,
+      "Label_3H": "Heavy rain",
+      "dBZ_3H": 48.53
+    }
+  },
+  {
+    "case_id": "case_04_light_rain",
+    "title": "Ca 4: Mưa nhỏ rải rác (21/05/2025)",
+    "description": "Mây tầng yếu đầu mùa mưa, độ phản xạ dBZ thấp.",
+    "target_stem": "NHB250521015304",
+    "frames": [
+      {
+        "stem": "NHB250521014008",
+        "filename": "NHB250521014008.png",
+        "datetime": "2025-05-21 01:40:08",
+        "label_0h": "Light rain",
+        "dbz_0h": 36.02
+      },
+      {
+        "stem": "NHB250521014304",
+        "filename": "NHB250521014304.png",
+        "datetime": "2025-05-21 01:43:04",
+        "label_0h": "Light rain",
+        "dbz_0h": 34.54
+      },
+      {
+        "stem": "NHB250521015007",
+        "filename": "NHB250521015007.png",
+        "datetime": "2025-05-21 01:50:07",
+        "label_0h": "Light rain",
+        "dbz_0h": 35.19
+      },
+      {
+        "stem": "NHB250521015304",
+        "filename": "NHB250521015304.png",
+        "datetime": "2025-05-21 01:53:04",
+        "label_0h": "Light rain",
+        "dbz_0h": 32.15
+      }
+    ],
+    "ground_truth": {
+      "Label_1H": "Light rain",
+      "dBZ_1H": 33.51,
+      "Label_2H": "Light rain",
+      "dBZ_2H": 32.9,
+      "Label_3H": "Light rain",
+      "dBZ_3H": 37.87
+    }
+  },
+  {
+    "case_id": "case_05_clear_sky",
+    "title": "Ca 5: Trời quang đãng / Không mưa (07/08/2025)",
+    "description": "Chỉ còn nhiễu địa hình nhẹ quanh tâm trạm radar Nhà Bè.",
+    "target_stem": "NHB250807161008",
+    "frames": [
+      {
+        "stem": "NHB250807155304",
+        "filename": "NHB250807155304.png",
+        "datetime": "2025-08-07 15:53:04",
+        "label_0h": "Light rain",
+        "dbz_0h": 30.88
+      },
+      {
+        "stem": "NHB250807160008",
+        "filename": "NHB250807160008.png",
+        "datetime": "2025-08-07 16:00:08",
+        "label_0h": "Light rain",
+        "dbz_0h": 30.34
+      },
+      {
+        "stem": "NHB250807160304",
+        "filename": "NHB250807160304.png",
+        "datetime": "2025-08-07 16:03:04",
+        "label_0h": "Light rain",
+        "dbz_0h": 30.9
+      },
+      {
+        "stem": "NHB250807161008",
+        "filename": "NHB250807161008.png",
+        "datetime": "2025-08-07 16:10:08",
+        "label_0h": "Clear",
+        "dbz_0h": 27.81
+      }
+    ],
+    "ground_truth": {
+      "Label_1H": "Clear",
+      "dBZ_1H": 28.74,
+      "Label_2H": "Clear",
+      "dBZ_2H": 27.31,
+      "Label_3H": "Clear",
+      "dBZ_3H": 27.02
+    }
+  },
+  {
+    "case_id": "case_06_storm_case2",
+    "title": "Ca 6: Dông bão nguy hiểm (250506)",
+    "description": "Ca bão bổ sung từ tập Test độc lập để kiểm thử đa mô hình.",
+    "target_stem": "NHB250506081304",
+    "frames": [
+      {
+        "stem": "NHB250506080008",
+        "filename": "NHB250506080008.png",
+        "datetime": "2025-05-06 08:00:08",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 50.19
+      },
+      {
+        "stem": "NHB250506080304",
+        "filename": "NHB250506080304.png",
+        "datetime": "2025-05-06 08:03:04",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 47.79
+      },
+      {
+        "stem": "NHB250506081008",
+        "filename": "NHB250506081008.png",
+        "datetime": "2025-05-06 08:10:08",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 50.11
+      },
+      {
+        "stem": "NHB250506081304",
+        "filename": "NHB250506081304.png",
+        "datetime": "2025-05-06 08:13:04",
+        "label_0h": "Heavy rain",
+        "dbz_0h": 48.38
+      }
+    ],
+    "ground_truth": {
+      "Label_1H": "Heavy rain",
+      "dBZ_1H": 47.94,
+      "Label_2H": "Very heavy rain",
+      "dBZ_2H": 55.23,
+      "Label_3H": "Heavy rain",
+      "dBZ_3H": 48.13
+    }
+  }
+]
