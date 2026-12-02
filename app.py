@@ -4,6 +4,7 @@ Hệ Thống Phân Loại Trạng Thái Mưa & Cảnh Báo Hạn Cực Ngắn (R
 Tác giả: Nguyễn Huỳnh Lâm (MSSV: 2411841) — Khoa KH&KT Máy tính, ĐHBK ĐHQG-HCM
 """
 
+import gc
 import json
 import os
 import re
@@ -19,6 +20,12 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 from torchvision import transforms
+
+torch.set_num_threads(2)
+
+# Tương thích tham số độ rộng giữa Streamlit mới (>=1.50) và bản cũ hơn
+_ST_VER = tuple(int(x) for x in st.__version__.split(".")[:2] if x.isdigit())
+STRETCH_KW = {"width": "stretch"} if _ST_VER >= (1, 50) else {"use_container_width": True}
 
 # ==============================================================================
 # CẤU HÌNH TRANG & HẰNG SỐ KHOA HỌC
@@ -213,41 +220,42 @@ st.markdown(
 # ==============================================================================
 # CÁC HÀM TIỆN ÍCH: GRAD-CAM, LỌC MƯỢT, TẢI MÔ HÌNH & TRA CỨU THỰC TẾ
 # ==============================================================================
-class ConvNeXtGradCAM:
-    """Trích xuất bản đồ nhiệt Grad-CAM trên tầng đặc trưng cuối của ConvNeXt."""
+def compute_convnext_gradcam(model: torch.nn.Module, tensor_in: torch.Tensor, class_idx: int) -> np.ndarray:
+    """Trích xuất bản đồ nhiệt Grad-CAM và gỡ hook ngay sau khi tính để tránh giữ RAM."""
+    features = []
+    gradients = []
+    target_layer = model.stages[-1].blocks[-1]
 
-    def __init__(self, model: torch.nn.Module):
-        self.model = model
-        self.target_layer = model.stages[-1].blocks[-1]
-        self.feature = None
-        self.gradient = None
-        self.target_layer.register_forward_hook(self._save_feature)
-        self.target_layer.register_full_backward_hook(self._save_gradient)
+    def _fwd(_m, _inp, out):
+        features.append(out)
 
-    def _save_feature(self, _module, _inp, output):
-        self.feature = output
+    def _bwd(_m, _grad_in, grad_out):
+        gradients.append(grad_out[0])
 
-    def _save_gradient(self, _module, _grad_in, grad_out):
-        self.gradient = grad_out[0]
-
-    def __call__(self, tensor_in: torch.Tensor, class_idx: int) -> np.ndarray:
-        self.model.zero_grad()
-        output = self.model(tensor_in)
+    h_f = target_layer.register_forward_hook(_fwd)
+    h_b = target_layer.register_full_backward_hook(_bwd)
+    try:
+        model.zero_grad(set_to_none=True)
+        output = model(tensor_in)
         score = output[0, class_idx]
         score.backward()
 
-        weights = torch.mean(self.gradient, dim=(2, 3), keepdim=True)
-        cam = torch.sum(weights * self.feature, dim=1, keepdim=True)
+        feat = features[0]
+        grad = gradients[0]
+        weights = torch.mean(grad, dim=(2, 3), keepdim=True)
+        cam = torch.sum(weights * feat, dim=1, keepdim=True)
         cam = torch.relu(cam)
         cam = F.interpolate(cam, size=(224, 224), mode="bilinear", align_corners=False)
         cam_np = cam.squeeze().detach().cpu().numpy()
+    finally:
+        h_f.remove()
+        h_b.remove()
+        model.zero_grad(set_to_none=True)
 
-        cmin, cmax = float(cam_np.min()), float(cam_np.max())
-        if cmax > cmin:
-            cam_np = (cam_np - cmin) / (cmax - cmin)
-        else:
-            cam_np = np.zeros_like(cam_np)
-        return cam_np
+    cmin, cmax = float(cam_np.min()), float(cam_np.max())
+    if cmax > cmin:
+        return (cam_np - cmin) / (cmax - cmin)
+    return np.zeros_like(cam_np)
 
 
 def apply_temporal_smoothing(probs_oldest_to_newest: List[np.ndarray]) -> Tuple[np.ndarray, np.ndarray]:
@@ -320,6 +328,14 @@ def resolve_checkpoint_path(cfg: dict) -> str:
             return path
 
     os.makedirs(MODELS_CACHE_DIR, exist_ok=True)
+    # Dọn các file .pth cũ trong models_cache/ để tránh đầy bộ nhớ container trên Cloud
+    for old_f in os.listdir(MODELS_CACHE_DIR):
+        if old_f.endswith(".pth") and old_f != filename:
+            try:
+                os.remove(os.path.join(MODELS_CACHE_DIR, old_f))
+            except OSError:
+                pass
+
     target_path = os.path.join(MODELS_CACHE_DIR, filename)
     gdown.download(id=cfg["file_id"], output=target_path, quiet=False)
 
@@ -333,9 +349,23 @@ def resolve_checkpoint_path(cfg: dict) -> str:
     return target_path
 
 
-@st.cache_resource(max_entries=1)
-def load_model_and_cam(model_key: str):
-    """Nạp 1 mô hình tại một thời điểm để tối ưu RAM trên Streamlit Community Cloud."""
+@st.cache_resource
+def _get_model_holder() -> Dict[str, object]:
+    """Giữ đúng 1 mô hình duy nhất trong RAM để tránh tràn bộ nhớ khi đổi mô hình."""
+    return {"key": None, "model": None, "device": None}
+
+
+def get_active_model(model_key: str):
+    """Giải phóng mô hình cũ trước khi nạp mô hình mới (tránh đỉnh OOM gấp đôi RAM)."""
+    holder = _get_model_holder()
+    if holder["key"] == model_key and holder["model"] is not None:
+        return holder["model"], holder["device"]
+
+    holder["key"] = None
+    holder["model"] = None
+    holder["device"] = None
+    gc.collect()
+
     cfg = MODEL_REGISTRY[model_key]
     ckpt_path = resolve_checkpoint_path(cfg)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -352,15 +382,20 @@ def load_model_and_cam(model_key: str):
         ckpt = ckpt["state_dict"]
 
     model.load_state_dict(ckpt)
+    del ckpt
+    gc.collect()
     model.eval()
-    grad_cam = ConvNeXtGradCAM(model)
-    return model, grad_cam, device
+
+    holder["key"] = model_key
+    holder["model"] = model
+    holder["device"] = device
+    return model, device
 
 
 def predict_single_image(model, device, pil_img: Image.Image) -> np.ndarray:
     img_224 = pil_img.convert("RGB").resize((224, 224))
     tensor_in = VAL_TRANSFORM(img_224).unsqueeze(0).to(device)
-    with torch.no_grad():
+    with torch.inference_mode():
         logits = model(tensor_in)
         probs = torch.softmax(logits, dim=1).squeeze().cpu().numpy()
     return probs
@@ -496,8 +531,8 @@ if not frames_data:
         )
 else:
     try:
-        with st.spinner(f"Đang nạp mô hình {model_cfg['filename']} (lần đầu tải từ Drive có thể mất ~20–30 giây)..."):
-            model, grad_cam, device = load_model_and_cam(selected_model_key)
+        with st.spinner(f"Đang nạp mô hình {model_cfg['filename']} (lần đầu tải từ Drive có thể mất ~15–30 giây)..."):
+            model, device = get_active_model(selected_model_key)
     except Exception as exc:
         st.error(f"⚠️ Lỗi nạp mô hình: {exc}")
         st.stop()
@@ -626,7 +661,7 @@ else:
         st.image(
             img_224,
             caption=f"Trạm Nhà Bè • {target_stem} • {target_frame['datetime']}",
-            use_container_width=True,
+            **STRETCH_KW,
         )
 
     with col_prob:
@@ -637,7 +672,7 @@ else:
                 "Xác suất (%)": [round(float(p * 100.0), 2) for p in probs_final],
             }
         )
-        st.bar_chart(prob_df.set_index("Cấp độ mưa"), color="#2563eb", use_container_width=True)
+        st.bar_chart(prob_df.set_index("Cấp độ mưa"), color="#2563eb", **STRETCH_KW)
 
         for cname, pval in zip(CLASS_NAMES_VI, probs_final):
             c_txt, c_bar = st.columns([1.2, 2.3])
@@ -656,7 +691,7 @@ else:
 
     with tab_xai:
         tensor_target = VAL_TRANSFORM(img_224).unsqueeze(0).to(device)
-        cam_map = grad_cam(tensor_target, pred_idx)
+        cam_map = compute_convnext_gradcam(model, tensor_target, pred_idx)
 
         heatmap_bgr = cv2.applyColorMap(np.uint8(255 * cam_map), cv2.COLORMAP_JET)
         heatmap_rgb = cv2.cvtColor(heatmap_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
@@ -665,14 +700,14 @@ else:
 
         gx1, gx2, gx3 = st.columns(3)
         with gx1:
-            st.image(img_224, caption="1. Ảnh Radar Gốc (224×224 RGB)", use_container_width=True)
+            st.image(img_224, caption="1. Ảnh Radar Gốc (224×224 RGB)", **STRETCH_KW)
         with gx2:
-            st.image(heatmap_rgb, caption="2. Bản Đồ Nhiệt Grad-CAM (Đỏ: chú ý cao)", use_container_width=True)
+            st.image(heatmap_rgb, caption="2. Bản Đồ Nhiệt Grad-CAM (Đỏ: chú ý cao)", **STRETCH_KW)
         with gx3:
             st.image(
                 overlay_img,
                 caption=f"3. Phủ Nhiệt Xác Minh Vùng Mây Dông ({pred_vi})",
-                use_container_width=True,
+                **STRETCH_KW,
             )
 
         st.info(
@@ -715,7 +750,7 @@ else:
                     st.image(
                         fr["image"].resize((224, 224)),
                         caption=f"[{step_label}] {fr['datetime'][-8:]}\nThô: {CLASS_NAMES_VI[fr_pred_idx]} ({p_fr[fr_pred_idx]*100:.1f}%)\nTrọng số: {w_val:.2f}",
-                        use_container_width=True,
+                        **STRETCH_KW,
                     )
 
             # Bảng so sánh Trước lọc (Raw t) vs Sau lọc (Smoothed)
@@ -731,7 +766,7 @@ else:
                 }
             )
             st.markdown("**So sánh phân bố xác suất Trước và Sau khi Lọc mượt:**")
-            st.dataframe(comp_df, use_container_width=True, hide_index=True)
+            st.dataframe(comp_df, **STRETCH_KW, hide_index=True)
 
             if raw_pred_idx != sm_pred_idx:
                 st.success(
