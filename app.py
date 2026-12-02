@@ -4,6 +4,7 @@ Hệ Thống Phân Loại Trạng Thái Mưa & Cảnh Báo Hạn Cực Ngắn (R
 Tác giả: Nguyễn Huỳnh Lâm (MSSV: 2411841) — Khoa KH&KT Máy tính, ĐHBK ĐHQG-HCM
 """
 
+from datetime import datetime
 import gc
 import json
 import os
@@ -100,6 +101,8 @@ MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
 }
 
 SMOOTHING_WEIGHTS = (0.4, 0.3, 0.2, 0.1)  # Thứ tự từ mới nhất P(t) -> cũ nhất P(t-3)
+MAX_SEQUENCE_FRAMES = 4
+MAX_CONSECUTIVE_GAP_MINUTES = 15.0  # Ngưỡng tối đa giữa 2 lần quét liên tiếp của radar Nhà Bè
 
 VAL_TRANSFORM = transforms.Compose(
     [
@@ -278,12 +281,65 @@ def extract_radar_stem(filename: str) -> str:
     return os.path.splitext(os.path.basename(filename))[0]
 
 
-def format_stem_datetime(stem: str) -> str:
+def parse_stem_datetime(stem: str) -> Optional[datetime]:
+    """Trích xuất đối tượng datetime từ mã quét NHBYYMMDDHHMMSS."""
     m = re.match(r"^NHB(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$", stem)
     if not m:
-        return stem
-    yy, mm, dd, hh, mi, ss = m.groups()
-    return f"20{yy}-{mm}-{dd} {hh}:{mi}:{ss}"
+        return None
+    yy, mm, dd, hh, mi, ss = (int(x) for x in m.groups())
+    try:
+        return datetime(2000 + yy, mm, dd, hh, mi, ss)
+    except ValueError:
+        return None
+
+
+def format_stem_datetime(stem: str) -> str:
+    dt = parse_stem_datetime(stem)
+    return dt.strftime("%Y-%m-%d %H:%M:%S") if dt is not None else stem
+
+
+def validate_uploaded_sequence(frames: List[dict]) -> Optional[str]:
+    """
+    Kiểm tra 2 ràng buộc đầu vào khi người dùng tải nhiều ảnh:
+    1. Số lượng tối đa 4 ảnh.
+    2. Khi tải >= 2 ảnh, các ảnh phải có dấu thời gian hợp lệ, không trùng lặp và liên tiếp nhau (<= 15 phút/bước).
+    """
+    if len(frames) > MAX_SEQUENCE_FRAMES:
+        return (
+            f"Vượt quá số lượng cho phép: Hệ thống chỉ nhận tối đa **{MAX_SEQUENCE_FRAMES} ảnh** "
+            f"(1 ảnh hiện tại và tối đa 3 ảnh liền trước), nhưng đang có **{len(frames)} ảnh**. "
+            "Vui lòng bỏ bớt ảnh ở thanh bên trái."
+        )
+    if len(frames) < 2:
+        return None
+
+    missing_ts = [fr["stem"] for fr in frames if fr["dt_obj"] is None]
+    if missing_ts:
+        return (
+            f"Không thể xác định dấu thời gian quét chuẩn `NHBYYMMDDHHMMSS` cho: `{', '.join(missing_ts)}`. "
+            "Chế độ lọc mượt nhiều ảnh yêu cầu tên file đúng chuẩn thời gian trạm Nhà Bè (nếu dự đoán đơn ảnh, vui lòng chỉ tải 1 ảnh)."
+        )
+
+    gap_errors = []
+    for prev_fr, curr_fr in zip(frames[:-1], frames[1:]):
+        diff_mins = (curr_fr["dt_obj"] - prev_fr["dt_obj"]).total_seconds() / 60.0
+        if diff_mins <= 0:
+            gap_errors.append(f"`{prev_fr['stem']}` và `{curr_fr['stem']}` bị trùng thời điểm.")
+        elif diff_mins > MAX_CONSECUTIVE_GAP_MINUTES:
+            gap_errors.append(
+                f"`{prev_fr['datetime']}` → `{curr_fr['datetime']}`: cách nhau **{diff_mins:.1f} phút** "
+                f"(vượt ngưỡng liên tiếp ≤ {int(MAX_CONSECUTIVE_GAP_MINUTES)} phút)"
+            )
+
+    if gap_errors:
+        details = "\n".join(f"- {e}" for e in gap_errors)
+        return (
+            "**Chuỗi ảnh tải lên KHÔNG liên tiếp theo thời gian!**\n\n"
+            f"{details}\n\n"
+            "Bộ lọc mượt chỉ áp dụng cho chuỗi 2–4 lượt quét liên tiếp. "
+            "Vui lòng chọn lại các ảnh quét liên tục, hoặc chỉ tải **1 ảnh** nếu muốn dự đoán tức thời."
+        )
+    return None
 
 
 @st.cache_data
@@ -456,8 +512,9 @@ input_mode = st.sidebar.radio(
     ["Bộ Ca Mẫu (Sẵn 4 khung liên tiếp)", "Tải Ảnh Từ Máy Tính (1–4 ảnh)"],
 )
 
-frames_data: List[dict] = []  # Mỗi phần tử: {image, stem, datetime}
+frames_data: List[dict] = []  # Mỗi phần tử: {image, stem, datetime, dt_obj}
 selected_case_meta: Optional[dict] = None
+upload_validation_error: Optional[str] = None
 
 if input_mode == "Bộ Ca Mẫu (Sẵn 4 khung liên tiếp)":
     if not samples_manifest:
@@ -477,33 +534,57 @@ if input_mode == "Bộ Ca Mẫu (Sẵn 4 khung liên tiếp)":
                         "image": Image.open(fpath).convert("RGB"),
                         "stem": fr["stem"],
                         "datetime": fr["datetime"],
+                        "dt_obj": parse_stem_datetime(fr["stem"]),
                     }
                 )
 else:
     uploaded_files = st.sidebar.file_uploader(
-        "Tải 1 ảnh (hoặc chọn cùng lúc 2–4 ảnh liên tiếp để lọc mượt):",
+        "Tải 1 ảnh (hoặc chọn 2–4 ảnh liên tiếp cách nhau ≤ 15 phút):",
         type=["png", "jpg", "jpeg"],
         accept_multiple_files=True,
     )
     if uploaded_files:
-        # Sắp xếp tăng dần theo tên file (NHBYYMMDDHHMMSS) để ảnh mới nhất nằm cuối
-        sorted_files = sorted(uploaded_files, key=lambda f: f.name)[-4:]
-        for uf in sorted_files:
-            stem = extract_radar_stem(uf.name)
-            found_gt = lookup_ground_truth(gt_df, stem)
-            dt_str = found_gt["Datetime"] if found_gt is not None else format_stem_datetime(stem)
-            frames_data.append(
-                {
-                    "image": Image.open(uf).convert("RGB"),
-                    "stem": stem,
-                    "datetime": dt_str,
-                }
+        if len(uploaded_files) > MAX_SEQUENCE_FRAMES:
+            upload_validation_error = (
+                f"Vượt quá số lượng cho phép: Hệ thống chỉ nhận tối đa **{MAX_SEQUENCE_FRAMES} ảnh** "
+                f"(1 ảnh hiện tại + tối đa 3 ảnh liền trước), nhưng đang có **{len(uploaded_files)} ảnh**. "
+                "Vui lòng bỏ bớt ảnh ở thanh bên trái."
             )
+        else:
+            # Sắp xếp tăng dần theo dấu thời gian quét để ảnh mới nhất nằm cuối
+            raw_frames = []
+            for uf in uploaded_files:
+                stem = extract_radar_stem(uf.name)
+                found_gt = lookup_ground_truth(gt_df, stem)
+                dt_str = found_gt["Datetime"] if found_gt is not None else format_stem_datetime(stem)
+                dt_obj = parse_stem_datetime(stem)
+                if dt_obj is None and found_gt is not None:
+                    try:
+                        dt_obj = datetime.strptime(found_gt["Datetime"], "%Y-%m-%d %H:%M:%S")
+                    except ValueError:
+                        dt_obj = None
+                raw_frames.append(
+                    {
+                        "image": Image.open(uf).convert("RGB"),
+                        "stem": stem,
+                        "datetime": dt_str,
+                        "dt_obj": dt_obj,
+                        "sort_key": dt_obj.isoformat() if dt_obj is not None else uf.name,
+                    }
+                )
+            frames_data = sorted(raw_frames, key=lambda x: x["sort_key"])
+            upload_validation_error = validate_uploaded_sequence(frames_data)
+            if upload_validation_error:
+                st.sidebar.error("Dữ liệu tải lên chưa hợp lệ. Xem chi tiết ở màn hình chính.")
 
 
 # ==============================================================================
 # NỘI DUNG CHÍNH
 # ==============================================================================
+if upload_validation_error:
+    st.error(f"🚫 {upload_validation_error}")
+    st.stop()
+
 if not frames_data:
     st.info("👈 Vui lòng chọn một **Ca Mẫu** hoặc **Tải Ảnh Radar** ở thanh bên trái để bắt đầu dự báo!")
     c1, c2, c3 = st.columns(3)
