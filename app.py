@@ -4,7 +4,7 @@ Hệ Thống Phân Loại Trạng Thái Mưa & Cảnh Báo Hạn Cực Ngắn (R
 Tác giả: Nguyễn Huỳnh Lâm (MSSV: 2411841) — Khoa KH&KT Máy tính, ĐHBK ĐHQG-HCM
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import gc
 import json
 import os
@@ -69,7 +69,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
         "horizon_col": "Label_2H",
         "dbz_col": "dBZ_2H",
         "horizon_label": "T+2H (Sau 2 giờ)",
-        "summary": "Độ chính xác đạt 86.82% (thô) và 87.54% (sau lọc mượt); phát hiện 100% dông bão.",
+        "summary": "Độ chính xác 86.82% (thô) và 87.54% (sau lọc mượt); bao phủ 100% nhóm ≥ Mưa to (R_under = 10.59%).",
     },
     "ConvNeXt-Small | T+1H": {
         "file_id": "1Qd1ZtiFSxjyb6vWEJwlFZevoU7OCqYo3",
@@ -78,7 +78,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
         "horizon_col": "Label_1H",
         "dbz_col": "dBZ_1H",
         "horizon_label": "T+1H (Sau 1 giờ)",
-        "summary": "Nhẹ hơn 44% tham số so với Base; dự báo ngắn hạn T+1H đạt 85.87% Accuracy.",
+        "summary": "Giảm 43% tham số so với Base; dự báo ngắn hạn T+1H đạt 85.87% Accuracy.",
     },
     "ConvNeXt-Small | T+2H": {
         "file_id": "1-lfc2jseTWuELR2JYqvhEy5UoKXJABf8",
@@ -87,7 +87,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
         "horizon_col": "Label_2H",
         "dbz_col": "dBZ_2H",
         "horizon_label": "T+2H (Sau 2 giờ)",
-        "summary": "Mô hình đề xuất cân bằng tốc độ và độ chính xác (86.19% Accuracy, 97.1% bắt bão).",
+        "summary": "Cân bằng hiệu năng/chi phí: 86.19% Accuracy (99.3% bản Base), giảm 43% tham số và 27.6% thời gian/epoch.",
     },
     "ConvNeXt-Small | T+3H": {
         "file_id": "1JX5v_xNmjkB8rhfGwHXZGfNN9An8a2Aq",
@@ -96,7 +96,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
         "horizon_col": "Label_3H",
         "dbz_col": "dBZ_3H",
         "horizon_label": "T+3H (Sau 3 giờ)",
-        "summary": "Dự báo mở rộng hạn T+3H đạt 81.08% Accuracy.",
+        "summary": "Dự báo mở rộng hạn T+3H đạt 81.08% Accuracy (bao phủ nhóm ≥ Mưa to đạt 96.5%).",
     },
 }
 
@@ -296,6 +296,20 @@ def parse_stem_datetime(stem: str) -> Optional[datetime]:
 def format_stem_datetime(stem: str) -> str:
     dt = parse_stem_datetime(stem)
     return dt.strftime("%Y-%m-%d %H:%M:%S") if dt is not None else stem
+
+
+def format_utc_and_vn(dt_str: str, dt_obj: Optional[datetime] = None) -> str:
+    """Hiển thị rõ cả giờ quét UTC gốc lẫn giờ địa phương Việt Nam (UTC+7)."""
+    dt = dt_obj
+    if dt is None and dt_str:
+        try:
+            dt = datetime.strptime(dt_str.strip(), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            dt = None
+    if dt is None:
+        return dt_str
+    dt_vn = dt + timedelta(hours=7)
+    return f"{dt.strftime('%Y-%m-%d %H:%M:%S')} UTC ({dt_vn.strftime('%H:%M:%S')} VN)"
 
 
 def validate_uploaded_sequence(frames: List[dict]) -> Optional[str]:
@@ -614,9 +628,9 @@ if not frames_data:
         st.markdown(
             """
         <div class="metric-card">
-            <h4>🛡️ An Toàn Cảnh Báo Bão</h4>
-            <p style="font-size: 1.35rem; font-weight: 800; color: #dc2626;">100% Bắt Trúng Bão</p>
-            <p style="font-size: 0.85rem; color: #64748b;">34/34 ca dông bão lớn được cảnh báo kịp thời, minh bạch với Grad-CAM</p>
+            <h4>🛡️ Bao Phủ Nhóm Nguy Hiểm</h4>
+            <p style="font-size: 1.35rem; font-weight: 800; color: #dc2626;">100% (34/34 Ca)</p>
+            <p style="font-size: 0.85rem; color: #64748b;">Cả 34/34 ca Mưa rất to được xếp vào nhóm ≥ Mưa to; lọc mượt giảm R_under còn 10.59%</p>
         </div>
         """,
             unsafe_allow_html=True,
@@ -695,16 +709,19 @@ else:
         )
 
     with col_gt:
+        target_time_label = format_utc_and_vn(target_frame["datetime"], target_frame["dt_obj"])
         if gt_idx is not None and gt_vi is not None:
             diff = abs(pred_idx - gt_idx)
             if diff == 0:
-                verdict_html = "<span style='color:#059669; font-weight:700;'>✅ DỰ ĐOÁN CHÍNH XÁC 100%</span>"
+                verdict_html = "<span style='color:#059669; font-weight:700;'>✅ DỰ ĐOÁN CHÍNH XÁC</span>"
                 box_cls = "result-box-gt"
-            elif diff == 1:
-                verdict_html = "<span style='color:#d97706; font-weight:700;'>⚠️ LỆCH 1 CẤP ĐỘ</span>"
+            elif pred_idx < gt_idx:
+                color = "#dc2626" if diff >= 2 else "#d97706"
+                verdict_html = f"<span style='color:{color}; font-weight:700;'>⚠️ Under-prediction — Thấp hơn thực tế {diff} cấp độ</span>"
                 box_cls = "result-box-neutral"
             else:
-                verdict_html = f"<span style='color:#dc2626; font-weight:700;'>❌ SAI LỆCH {diff} CẤP ĐỘ</span>"
+                color = "#dc2626" if diff >= 2 else "#d97706"
+                verdict_html = f"<span style='color:{color}; font-weight:700;'>⚠️ Over-prediction — Cao hơn thực tế {diff} cấp độ</span>"
                 box_cls = "result-box-neutral"
 
             st.markdown(
@@ -712,7 +729,7 @@ else:
             <div class="result-box {box_cls}">
                 <div class="box-kicker">🎯 Kết Quả Thực Tế ({gt_split_label})</div>
                 <div class="box-value">{gt_vi} ({gt_dbz:.2f} dBZ)</div>
-                <p class="box-sub"><b>Đánh giá:</b> {verdict_html}<br>Mã quét mục tiêu: <code>{target_stem}</code> ({target_frame['datetime']})</p>
+                <p class="box-sub"><b>Đánh giá:</b> {verdict_html}<br>Mã quét mục tiêu: <code>{target_stem}</code> • {target_time_label}</p>
             </div>
             """,
                 unsafe_allow_html=True,
@@ -723,7 +740,7 @@ else:
             <div class="result-box result-box-neutral">
                 <div class="box-kicker">🎯 Kết Quả Thực Tế</div>
                 <div class="box-value" style="font-size:1.25rem;">Chưa có nhãn đối chiếu</div>
-                <p class="box-sub">Ảnh tải lên (<code>{target_stem}</code>) không nằm trong bộ dữ liệu 52.579 mẫu của đồ án.</p>
+                <p class="box-sub">Ảnh tải lên (<code>{target_stem}</code> • {target_time_label}) không nằm trong bộ dữ liệu 52.579 mẫu có nhãn đối chiếu.</p>
             </div>
             """,
                 unsafe_allow_html=True,
@@ -732,7 +749,7 @@ else:
     # Dải cảnh báo an toàn ngắn gọn dưới Tầng 1
     if pred_idx >= 3:
         st.markdown(
-            f"""<div class="alert-strip alert-danger">🚨 CẢNH BÁO MƯA LỚN / DÔNG BÃO ({pred_vi.upper()} sau {model_cfg['horizon_label']}): Khuyến nghị theo dõi sát tâm mây đối lưu và kích hoạt phương án chống ngập đô thị!</div>""",
+            f"""<div class="alert-strip alert-danger">🚨 CẢNH BÁO PHẢN HỒI MẠNH ({pred_vi.upper()} sau {model_cfg['horizon_label']}): Khuyến nghị theo dõi sát diễn biến mây đối lưu và cảnh báo mưa lớn diện rộng.</div>""",
             unsafe_allow_html=True,
         )
     elif pred_idx == 2:
@@ -742,7 +759,7 @@ else:
         )
     else:
         st.markdown(
-            f"""<div class="alert-strip alert-safe">✅ THỜI TIẾT AN TOÀN ({pred_vi.upper()} sau {model_cfg['horizon_label']}): Không ghi nhận dấu hiệu dông bão nguy hiểm.</div>""",
+            f"""<div class="alert-strip alert-safe">✅ THỜI TIẾT AN TOÀN ({pred_vi.upper()} sau {model_cfg['horizon_label']}): Chưa ghi nhận phản hồi đối lưu cường độ mạnh.</div>""",
             unsafe_allow_html=True,
         )
 
@@ -756,7 +773,7 @@ else:
         img_224 = target_frame["image"].resize((224, 224))
         st.image(
             img_224,
-            caption=f"Trạm Nhà Bè • {target_stem} • {target_frame['datetime']}",
+            caption=f"Trạm Nhà Bè • {target_stem} • {target_time_label}",
             **STRETCH_KW,
         )
 
@@ -808,15 +825,14 @@ else:
 
         st.info(
             "💡 **Ý nghĩa khoa học (XAI):** Grad-CAM trích xuất gradient tại tầng đặc trưng cuối `stages[-1].blocks[-1]` của ConvNeXt. "
-            "Vùng màu đỏ/cam hội tụ vào lõi mây đối lưu (phản xạ cao > 48–55 dBZ) thay vì nền trắng hay nhiễu rìa, "
-            "chứng minh mô hình ra quyết định dựa đúng trên cơ sở vật lý khí tượng."
+            "Vùng màu đỏ/cam thường tập trung vào các lõi phản hồi cao thay vì nền trắng biên ảnh, cung cấp bằng chứng định tính bước đầu hỗ trợ đối chiếu cơ sở vật lý khí tượng."
         )
 
     with tab_smooth:
         st.markdown(
             r"""
         **Thuật toán Hậu xử lý Chuỗi Thời gian (Post-hoc Temporal Probabilistic Smoothing):**  
-        Giữ nguyên kiến trúc phân loại đơn ảnh lúc huấn luyện để tận dụng trọng số ImageNet-22K và tránh tê liệt khi mất dữ liệu;
+        Giữ nguyên kiến trúc phân loại đơn ảnh lúc huấn luyện để tận dụng trọng số ImageNet-22K và tránh phụ thuộc cứng đủ khung khi thiếu dữ liệu;
         ở bước suy diễn, kết hợp xác suất Softmax từ tối đa 4 lần quét liên tiếp:
         $$P_{\text{smooth}}(t) = 0.4 \cdot P(t) + 0.3 \cdot P(t-1) + 0.2 \cdot P(t-2) + 0.1 \cdot P(t-3)$$
         """
@@ -842,10 +858,12 @@ else:
             ):
                 step_label = "t (Mục tiêu)" if i == len(frames_data) - 1 else f"t-{len(frames_data) - 1 - i}"
                 fr_pred_idx = int(np.argmax(p_fr))
+                fr_time_str = format_utc_and_vn(fr["datetime"], fr.get("dt_obj"))
+                short_time = fr_time_str[11:] if len(fr_time_str) > 11 else fr_time_str
                 with col_s:
                     st.image(
                         fr["image"].resize((224, 224)),
-                        caption=f"[{step_label}] {fr['datetime'][-8:]}\nThô: {CLASS_NAMES_VI[fr_pred_idx]} ({p_fr[fr_pred_idx]*100:.1f}%)\nTrọng số: {w_val:.2f}",
+                        caption=f"[{step_label}] {short_time}\nThô: {CLASS_NAMES_VI[fr_pred_idx]} ({p_fr[fr_pred_idx]*100:.1f}%)\nTrọng số: {w_val:.2f}",
                         **STRETCH_KW,
                     )
 

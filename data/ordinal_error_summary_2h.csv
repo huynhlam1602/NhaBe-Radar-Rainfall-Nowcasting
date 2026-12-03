@@ -1,0 +1,6 @@
+﻿Model,Accuracy_Pct,Macro_F1_Pct,MAE_class,Within_1_Rate_Pct,Severe_Error_Count,Severe_Error_Rate_Pct,R_under_Count,Risk_Total,R_under_Pct,Under_Any_Count,Over_Any_Count,F1_VeryHeavy_Pct,Recall_VeryHeavy_Pct
+Persistence Baseline,58.81,43.52,0.4587,95.76,223,4.24,498,1162,42.86,1068,1098,7.69,8.8
+ResNet-50 Baseline,76.53,60.57,0.2471,98.8,63,1.2,247,1162,21.26,663,571,20.41,14.7
+ConvNeXt-Small,86.19,74.87,0.1411,99.75,13,0.25,143,1162,12.31,400,326,46.43,38.2
+ConvNeXt-Base (Raw),86.82,78.02,0.1343,99.75,13,0.25,144,1162,12.39,376,317,58.18,47.1
+ConvNeXt-Base + Smoothing,87.54,76.32,0.1263,99.83,9,0.17,123,1162,10.59,352,303,50.0,35.3

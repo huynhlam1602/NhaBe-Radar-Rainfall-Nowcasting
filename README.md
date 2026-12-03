@@ -8,7 +8,7 @@
 * ThS. Nguyễn Văn Gia Thịnh (Trường Đại học Bách Khoa — ĐHQG-HCM)
 * ThS. Lê Đình Quyết (Đài Khí tượng Thủy văn Khu vực Nam Bộ)
 
-**Bài báo tham chiếu:** Le Hong Trang, Nguyen Hoang Anh Thu, Nguyen Minh Dan, Nguyen Hoang Hoang, Pham Tan An, Phan Thanh Vu (2025). *Radar Image Classification for Rainfall Nowcasting*, SSRN Preprint, doi: 10.2139/ssrn.5139080.
+**Bài báo tham chiếu:** Le Hong Trang, Nguyen Hoang Anh Thu, Nguyen Manh Dan, Nguyen Huy Hoang, Phan Thanh An, Pham Tran Vu (2025). *Radar Image Classification for Rainfall Nowcasting*, SSRN Preprint, doi: 10.2139/ssrn.5139080.
 
 ---
 
@@ -28,36 +28,57 @@ Các chức năng chính của ứng dụng:
 
 ### 2.1. Chuẩn hóa và Mở rộng Dữ liệu
 * Mở rộng tập dữ liệu từ 3 tháng (26.405 mẫu) lên trọn vẹn **6 tháng mùa mưa (05–10/2025)** tại trạm radar Doppler Nhà Bè.
-* Xử lý **52.739 tệp `.RAW`** bằng thư viện `Py-ART`, trích xuất ảnh phản hồi vô tuyến RGB $224 \times 224$ ở góc quét $0.5^\circ$ và gán nhãn đa hạn $(T+1H, T+2H, T+3H)$.
-* Thu được **52.579 mẫu hợp lệ**, phân tầng độc lập theo tỷ lệ `Train (80%) / Validation (10%) / Test (10%)`.
+* Giải mã toàn bộ **52.811 tệp `.RAW`** bằng thư viện `Py-ART`, kết xuất **52.739 ảnh phản hồi vô tuyến RGB $224 \times 224$** ở góc quét $0.5^\circ$ (đủ $100\%$ ảnh cho tập mẫu sử dụng) và gán nhãn đa hạn $(T+1H, T+2H, T+3H)$.
+* Sau khi loại bỏ 232 bản ghi thiếu nhãn tương lai tại các khoảng gián đoạn/cuối kỳ, thu được **52.579 mẫu hợp lệ**, phân tầng theo tỷ lệ `Train (80%) / Validation (10%) / Test (10%)` (lưu ý: phép chia ngẫu nhiên theo khung ảnh có thể tồn tại tương quan thời gian giữa các lượt quét kề nhau).
 
 ### 2.2. Đối chứng Kiến trúc và Lọc Mượt Xác Suất (Hạn Dự Báo T+2H)
 
-| Mô hình / Phương pháp | Accuracy (%) | Macro-F1 (%) | Tỷ lệ bắt dông bão | Flip Rate (%) |
+| Mô hình / Phương pháp | Accuracy (%) | Macro-F1 (%) | Bao phủ nhóm nguy hiểm ($\ge$ Mưa to) | Flip Rate (%) |
 | :--- | :---: | :---: | :---: | :---: |
 | **ResNet-50** (Baseline) | 76.53% | 60.57% | 91.2% (31/34) | — |
-| **ConvNeXt-Small** (Mô hình đề xuất) | 86.19% | 74.87% | 97.1% (33/34) | — |
+| **ConvNeXt-Small** (Cân bằng hiệu năng/chi phí) | 86.19% | 74.87% | 97.1% (33/34) | — |
 | **ConvNeXt-Base** (Đơn ảnh thô) | 86.82% | **78.02%** | **100%** (34/34) | 32.99% |
 | **ConvNeXt-Base + Lọc mượt xác suất theo thời gian** | **87.54%** | 76.32% | **100%** (34/34) | **24.16%** |
 
-*Ghi chú: Thử nghiệm đánh giá tần suất dao động nhãn (Flip Rate) và làm mượt xác suất theo thời gian được thực hiện chuyên biệt trên mô hình chuẩn `ConvNeXt-Base (T+2H)` (giảm 26.8% Flip Rate so với suy diễn đơn ảnh).*
+*Ghi chú: Độ chính xác và Macro-F1 được đánh giá trên 5.258 mẫu Test (`Test_Set_6M.csv`); tỷ lệ dao động nhãn (Flip Rate) được đo dọc theo chuỗi thời gian 52.579 lượt quét khi tái lập luồng suy diễn liên tục trên `ConvNeXt-Base (T+2H)` (giảm 26.8% dao động, trong khi Recall riêng của lớp `Very heavy rain` thay đổi từ 47.1% còn 35.3% do co cụm biên).*
 
 ### 2.3. Dự báo Đa Khung Giờ (Multi-Horizon ConvNeXt-Small)
 
-| Khung giờ dự báo | Accuracy (%) | Macro-F1 (%) |
-| :--- | :---: | :---: |
-| **$T+1H$** (Sau 1 giờ) | 85.87% | 73.43% |
-| **$T+2H$** (Sau 2 giờ) | **86.19%** | **74.87%** |
-| **$T+3H$** (Sau 3 giờ) | 81.08% | 67.34% |
+| Khung giờ dự báo | Accuracy (%) | Macro-F1 (%) | Bao phủ nhóm $\ge$ Mưa to |
+| :--- | :---: | :---: | :---: |
+| **$T+1H$** (Sau 1 giờ, fine-tune 5 epochs) | 85.87% | 73.43% | **100%** (36/36) |
+| **$T+2H$** (Sau 2 giờ, huấn luyện 20 epochs) | **86.19%** | **74.87%** | 97.1% (33/34) |
+| **$T+3H$** (Sau 3 giờ, fine-tune 5 epochs) | 81.08% | 67.34% | 96.5% (28/29) |
+
+### 2.4. Phân tích Chu kỳ Ngày–Đêm ($N = 52.811$ lượt quét `Label_0H`, quy đổi `UTC → UTC+7`)
+* Tỷ lệ nhóm phản hồi mạnh ($\ge 47.5\text{ dBZ}$) tập trung cao vào **buổi chiều `12:00–17:59` (`54.94%`)**, đạt đỉnh lúc **`15:00` (`63.29%`)**, so với `6.67%` (`00–05h`) và `9.08%` (`06–11h`).
+* Với lớp cực đoan `Very heavy rain` (`342` ca), khung `01:00–09:59` sáng không ghi nhận trường hợp nào (`0` ca), trong khi khung `12:00–18:59` chiếm **`324/342` (`94.74%`)**.
+
+### 2.5. Phân tích Sai lệch Thứ tự Cấp Mưa tại $T+2H$ ($N = 5.258$ mẫu Test)
+
+| Mô hình / Phương pháp | $\text{MAE}_{\text{class}}$ | Within-1-class | Severe Error ($\ge 2$ cấp) | $R_{\text{under}}$ (`1.162` ca $\ge$ Mưa to) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Persistence Baseline** | `0.4587` | 95.76% | 223 (4.24%) | 42.86% (498) |
+| **ResNet-50 Baseline** | `0.2471` | 98.80% | 63 (1.20%) | 21.26% (247) |
+| **ConvNeXt-Small** | `0.1411` | 99.75% | 13 (0.25%) | 12.31% (143) |
+| **ConvNeXt-Base (Raw)** | `0.1343` | 99.75% | 13 (0.25%) | 12.39% (144) |
+| **ConvNeXt-Base + Smoothing** | **`0.1263`** | **`99.83%`** | **`9` (`0.17%`)** | **`10.59%` (`123`)** |
+
+*Ghi chú: `Persistence Baseline` tính trực tiếp trên `Test_Set_6M.csv`; 4 mô hình học sâu tổng hợp từ các ma trận nhầm lẫn đếm số nguyên đã kiểm chứng khớp 5 điều kiện khóa. Lọc mượt giúp giảm `21` ca đánh giá thấp ($R_{\text{under}}: 12.39\% \rightarrow 10.59\%$) với đánh đổi Recall riêng lớp `Very heavy rain` giảm từ `47.1%` xuống `35.3%`.*
 
 ---
 
 ## 3. Trực Quan Hóa Kết Quả
 
-### 3.1. Bản đồ giải thích Grad-CAM qua 5 cấp độ thời tiết
+### 3.1. Phân bố chu kỳ ngày–đêm và Bản đồ nhiệt Tháng × Giờ (`UTC+7`)
+| Phân bố 5 cấp độ theo 24 giờ (`UTC+7`) | Bản đồ nhiệt Tháng × Giờ (`≥ 47.5 dBZ`) |
+| :---: | :---: |
+| ![Diurnal Hourly Distribution](assets/diurnal_hourly_distribution.png) | ![Diurnal Month Hour Heatmap](assets/diurnal_month_hour_heatmap.png) |
+
+### 3.2. Bản đồ giải thích Grad-CAM qua 5 cấp độ thời tiết
 ![Grad-CAM XAI Visualization](assets/grad_cam_visualization_base_2h.png)
 
-### 3.2. Suy giảm hiệu năng đa khung giờ và Ma trận nhầm lẫn sau Lọc mượt
+### 3.3. Suy giảm hiệu năng đa khung giờ và Ma trận nhầm lẫn sau Lọc mượt
 | Dự báo đa khung giờ (1H → 3H) | Ma trận nhầm lẫn (ConvNeXt-Base + Lọc mượt) |
 | :---: | :---: |
 | ![Multi-Horizon Curve](assets/multi_horizon_degradation_curve.png) | ![Confusion Matrix Smoothed](assets/confusion_matrix_temporal_smooth_base_2h.png) |
@@ -70,12 +91,12 @@ Các chức năng chính của ứng dụng:
 NhaBe-Radar-Rainfall-Nowcasting/
 ├── app.py                              # Ứng dụng Web Demo (Streamlit, Grad-CAM, Lọc mượt xác suất)
 ├── requirements.txt                    # Danh sách thư viện triển khai ứng dụng web
-├── 01_Preprocessing_and_Labeling/      # Tiền xử lý Py-ART (.RAW -> PNG 224x224) và phân chia tập dữ liệu
-├── 02_Training_and_Benchmarks/         # Dataset, Focal Loss, huấn luyện và đối chứng mô hình
+├── 01_Preprocessing_and_Labeling/      # Tiền xử lý Py-ART (.RAW -> PNG 224x224) và phân tích chu kỳ Diurnal
+├── 02_Training_and_Benchmarks/         # Dataset, Focal Loss, huấn luyện, đối chứng và Ordinal Error Analysis
 ├── 03_Temporal_Smoothing_and_XAI/      # Thuật toán lọc mượt xác suất theo thời gian và Grad-CAM
-├── data/                               # Tập kiểm thử Test_Set_6M.csv, bảng nhãn nén và thống kê 6 tháng
+├── data/                               # Test_Set_6M.csv, all_6m_labels.csv.gz, bảng Diurnal & Ordinal Error
 ├── samples/                            # 6 ca thời tiết mẫu (4 khung liên tiếp/ca) phục vụ Web Demo
-├── assets/                             # Biểu đồ kết quả thực nghiệm và ma trận nhầm lẫn
+├── assets/                             # Biểu đồ kết quả thực nghiệm, chu kỳ ngày-đêm và ma trận nhầm lẫn
 └── docs/                               # Báo cáo tổng kết và tài liệu thuyết trình
 ```
 
