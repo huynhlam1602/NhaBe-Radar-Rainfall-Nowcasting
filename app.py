@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Hệ Thống Phân Loại Trạng Thái Mưa & Cảnh Báo Hạn Cực Ngắn (Radar Rainfall Nowcasting)
-Tác giả: Nguyễn Huỳnh Lâm (MSSV: 2411841) — Khoa KH&KT Máy tính, ĐHBK ĐHQG-HCM
+Tác giả: Nguyễn Huỳnh Lâm (MSSV: 2411841) — Khoa Khoa học Ứng dụng, ĐHBK ĐHQG-HCM
 """
 
 from datetime import datetime, timedelta
@@ -54,11 +54,11 @@ CLASS_NAMES_EN = ["Clear", "Light rain", "Moderate rain", "Heavy rain", "Very he
 EN_TO_IDX = {name: i for i, name in enumerate(CLASS_NAMES_EN)}
 
 CLASS_DESCRIPTIONS = [
-    "Trời quang đãng hoặc chỉ có nhiễu nhẹ quanh trạm radar, chưa ghi nhận mây đối lưu gây mưa.",
-    "Mưa nhỏ rải rác (15–40 dBZ), cường độ thấp, ít ảnh hưởng đến giao thông đô thị.",
-    "Mưa vừa trên diện vừa phải (40–48 dBZ), cần chú ý theo dõi diễn biến mây dông tiếp theo.",
-    "Mưa to (48–55 dBZ), nguy cơ gây ngập cục bộ tại các tuyến đường trũng thấp TP.HCM.",
-    "CẢNH BÁO DÔNG BÃO CỰC ĐẠI (>55 dBZ): Nguy cơ mưa rất to, gió giật mạnh và ngập úng nghiêm trọng!",
+    "Phản hồi radar rất thấp (< 30 dBZ): trời quang đãng hoặc chỉ có nhiễu nền yếu quanh trạm radar.",
+    "Phản hồi yếu (30–40 dBZ): tương ứng cấp Mưa nhỏ trên vùng phủ sóng radar.",
+    "Phản hồi trung bình (40–47.5 dBZ): tương ứng cấp Mưa vừa, cần theo dõi diễn biến mây đối lưu tiếp theo.",
+    "Phản hồi mạnh (47.5–55 dBZ): tương ứng cấp Mưa to trên vùng phủ sóng radar.",
+    "Phản hồi cực mạnh (≥ 55 dBZ): tương ứng cấp Mưa rất to, cần cảnh báo sớm cường độ đối lưu cao.",
 ]
 
 MODEL_REGISTRY: Dict[str, Dict[str, str]] = {
@@ -489,7 +489,7 @@ st.markdown(
 <div class="main-header">
     <h1>🌦️ HỆ THỐNG DỰ BÁO TRẠNG THÁI MƯA & CẢNH BÁO HẠN CỰC NGẮN</h1>
     <p>Phân Loại Ảnh Radar Thời Tiết Nhà Bè Bằng ConvNeXt • Bộ Lọc Mượt Xác Suất • Giải Thích AI Grad-CAM</p>
-    <div class="badge-author">Nguyễn Huỳnh Lâm • MSSV: 2411841 • Khoa KH&KT Máy tính, ĐHBK ĐHQG-HCM</div>
+    <div class="badge-author">Nguyễn Huỳnh Lâm • MSSV: 2411841 • Khoa Khoa học Ứng dụng, ĐHBK ĐHQG-HCM</div>
 </div>
 """,
     unsafe_allow_html=True,

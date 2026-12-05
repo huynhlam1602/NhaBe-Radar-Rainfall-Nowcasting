@@ -170,6 +170,8 @@ def plot_hourly_stacked(hourly_df: pd.DataFrame, out_path: str):
     ax.grid(True, axis="y", linestyle="--", alpha=0.5)
     plt.tight_layout()
     plt.savefig(out_path, dpi=300, bbox_inches="tight")
+    pdf_path = os.path.splitext(out_path)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -207,6 +209,8 @@ def plot_month_hour_heatmap(mh_df: pd.DataFrame, out_path: str):
     )
     plt.tight_layout()
     plt.savefig(out_path, dpi=300, bbox_inches="tight")
+    pdf_path = os.path.splitext(out_path)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
     plt.close(fig)
 
 

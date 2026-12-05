@@ -2,7 +2,7 @@
 
 **Đồ án Cơ sở ngành Khoa học Dữ liệu (Chủ đề 12)**  
 **Sinh viên thực hiện:** Nguyễn Huỳnh Lâm — MSSV: `2411841`  
-**Đơn vị:** Khoa Khoa học và Kỹ thuật Máy tính, Trường Đại học Bách Khoa — ĐHQG-HCM  
+**Đơn vị:** Khoa Khoa học Ứng dụng, Trường Đại học Bách Khoa — ĐHQG-HCM  
 **GVHD:**
 * GS. Phan Thành An (Trường Đại học Bách Khoa — ĐHQG-HCM)
 * ThS. Nguyễn Văn Gia Thịnh (Trường Đại học Bách Khoa — ĐHQG-HCM)
@@ -44,11 +44,11 @@ Các chức năng chính của ứng dụng:
 
 ### 2.3. Dự báo Đa Khung Giờ (Multi-Horizon ConvNeXt-Small)
 
-| Khung giờ dự báo | Accuracy (%) | Macro-F1 (%) | Bao phủ nhóm $\ge$ Mưa to |
+| Khung giờ dự báo | Accuracy (%) | Macro-F1 (%) | Ca `Very Heavy` dự báo $\ge$ `Heavy` |
 | :--- | :---: | :---: | :---: |
-| **$T+1H$** (Sau 1 giờ, fine-tune 5 epochs) | 85.87% | 73.43% | **100%** (36/36) |
+| **$T+1H$** (Sau 1 giờ, fine-tune 5 epochs) | 85.87% | 73.43% | **100.0%** (36/36) |
 | **$T+2H$** (Sau 2 giờ, huấn luyện 20 epochs) | **86.19%** | **74.87%** | 97.1% (33/34) |
-| **$T+3H$** (Sau 3 giờ, fine-tune 5 epochs) | 81.08% | 67.34% | 96.5% (28/29) |
+| **$T+3H$** (Sau 3 giờ, fine-tune 5 epochs) | 81.08% | 67.34% | 96.6% (28/29) |
 
 ### 2.4. Phân tích Chu kỳ Ngày–Đêm ($N = 52.811$ lượt quét `Label_0H`, quy đổi `UTC → UTC+7`)
 * Tỷ lệ nhóm phản hồi mạnh ($\ge 47.5\text{ dBZ}$) tập trung cao vào **buổi chiều `12:00–17:59` (`54.94%`)**, đạt đỉnh lúc **`15:00` (`63.29%`)**, so với `6.67%` (`00–05h`) và `9.08%` (`06–11h`).
@@ -91,18 +91,43 @@ Các chức năng chính của ứng dụng:
 NhaBe-Radar-Rainfall-Nowcasting/
 ├── app.py                              # Ứng dụng Web Demo (Streamlit, Grad-CAM, Lọc mượt xác suất)
 ├── requirements.txt                    # Danh sách thư viện triển khai ứng dụng web
-├── 01_Preprocessing_and_Labeling/      # Tiền xử lý Py-ART (.RAW -> PNG 224x224) và phân tích chu kỳ Diurnal
-├── 02_Training_and_Benchmarks/         # Dataset, Focal Loss, huấn luyện, đối chứng và Ordinal Error Analysis
-├── 03_Temporal_Smoothing_and_XAI/      # Thuật toán lọc mượt xác suất theo thời gian và Grad-CAM
-├── data/                               # Test_Set_6M.csv, all_6m_labels.csv.gz, bảng Diurnal & Ordinal Error
-├── samples/                            # 6 ca thời tiết mẫu (4 khung liên tiếp/ca) phục vụ Web Demo
-├── assets/                             # Biểu đồ kết quả thực nghiệm, chu kỳ ngày-đêm và ma trận nhầm lẫn
-└── docs/                               # Báo cáo tổng kết và tài liệu thuyết trình
+├── 01_Preprocessing_and_Labeling/      # Pipeline 6M (Py-ART, gộp 6 tháng) và phân tích chu kỳ Diurnal
+│   ├── Process_Zip_Months_T05_T09_T10.py
+│   ├── Merge_6Months_Dataset.py
+│   └── diurnal_pattern_analysis.py
+├── 02_Training_and_Benchmarks/         # Pipeline huấn luyện 6M (20+5 ep), đánh giá & Ordinal Error
+│   ├── radar_dataset.py
+│   ├── focal_loss.py
+│   ├── train_convnext.py               # Hỗ trợ --epochs 20 và --resume_ckpt (fine-tune 5 epochs)
+│   ├── evaluate_test_set_6m.py         # Đánh giá RGB 3 kênh trên Test_Set_6M.csv (5.258 mẫu)
+│   ├── evaluate_persistence_baseline.py
+│   ├── ordinal_error_analysis.py
+│   ├── plot_multi_horizon.py
+│   └── Colab_Phase1_Training.ipynb     # Notebook thử nghiệm mở rộng (5-Fold CV + TTA, không dùng tạo kết quả chính)
+├── 03_Temporal_Smoothing_and_XAI/      # Lọc mượt xác suất, đánh giá toàn chuỗi Flip Rate & Grad-CAM
+│   ├── temporal_smoothing.py
+│   ├── evaluate_temporal_smoothing_6m.py
+│   └── grad_cam_xai.py
+├── legacy_3m_phase0/                   # Lưu giữ mã nguồn lịch sử giai đoạn 3 tháng (T06–T08/2025)
+├── data/                               # Test_Set_6M.csv, all_6m_labels.csv.gz (52.579 mẫu), bảng Diurnal & Ordinal
+├── samples/                            # 6 ca thời tiết mẫu (24 ảnh PNG) phục vụ Web Demo
+├── assets/                             # Biểu đồ kết quả, chu kỳ giờ, ma trận nhầm lẫn và ảnh giao diện Web Demo
+└── docs/                               # Tài liệu báo cáo và slide thuyết trình
 ```
 
 ---
 
-## 5. Hướng Dẫn Chạy Cục Bộ
+## 5. Phạm Vi Tái Lập và Phân Loại Mã Nguồn
+
+* **Phân biệt rõ 3 nhóm mã nguồn:**
+  1. **Pipeline 6 tháng chính thức (tạo kết quả báo cáo):** Các script trong `01_Preprocessing_and_Labeling/`, `02_Training_and_Benchmarks/` (`train_convnext.py`, `evaluate_test_set_6m.py`, `evaluate_persistence_baseline.py`, `ordinal_error_analysis.py`, `plot_multi_horizon.py`), `03_Temporal_Smoothing_and_XAI/` và `app.py`.
+  2. **Pipeline thử nghiệm mở rộng:** `Colab_Phase1_Training.ipynb` (mô tả cấu hình thử nghiệm 5-Fold CV + TTA 25 epochs, tham chiếu file ngoài gói, không phải quy trình sinh bộ kết quả 20+5 epochs Single-Split trong báo cáo).
+  3. **Lưu trữ lịch sử giai đoạn 3 tháng:** Thư mục `legacy_3m_phase0/` (`standardize_and_stratified_split.py`, `Export_Radar_Images_224.py`, `evaluate_test_set.py`).
+* **Dữ liệu và trọng số:** Tệp `data/all_6m_labels.csv.gz` lưu đầy đủ nhãn và cột `Split` của toàn bộ **52.579 mẫu** (`Train: 42.063`, `Val: 5.258`, `Test: 5.258`). Do giới hạn dung lượng lưu trữ trên GitHub, kho mã nguồn **không đóng gói trực tiếp** toàn bộ $52.739$ ảnh PNG đầu vào và các tệp trọng số `.pth`; tuy nhiên `app.py` tích hợp sẵn liên kết tải tự động 4 checkpoint ConvNeXt từ Google Drive thông qua `gdown` để chạy Web Demo trực tiếp.
+
+---
+
+## 6. Hướng Dẫn Chạy Cục Bộ
 
 ```bash
 pip install -r requirements.txt
