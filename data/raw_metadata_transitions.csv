@@ -1,0 +1,19 @@
+Scope,Transition,Count,Scope_Total_Pairs,Percent,Median_Delta_Sec
+all_consecutive,A->B,26403,52810,49.9962,176
+all_consecutive,B->A,26402,52810,49.9943,424.0
+all_consecutive,A->A,2,52810,0.0038,4734.5
+all_consecutive,B->B,3,52810,0.0057,12840
+all_consecutive,ALTERNATING_TOTAL (A->B + B->A),52805,52810,99.9905,
+all_consecutive,SAME_STATE_TOTAL (A->A + B->B),5,52810,0.0095,
+continuous_le_15m,A->B,26402,52801,50.0028,176.0
+continuous_le_15m,B->A,26398,52801,49.9953,424.0
+continuous_le_15m,A->A,1,52801,0.0019,466
+continuous_le_15m,B->B,0,52801,0.0,
+continuous_le_15m,ALTERNATING_TOTAL (A->B + B->A),52800,52801,99.9981,
+continuous_le_15m,SAME_STATE_TOTAL (A->A + B->B),1,52801,0.0019,
+gap_gt_15m,A->B,1,9,11.1111,1972
+gap_gt_15m,B->A,4,9,44.4444,2234.0
+gap_gt_15m,A->A,1,9,11.1111,9003
+gap_gt_15m,B->B,3,9,33.3333,12840
+gap_gt_15m,ALTERNATING_TOTAL (A->B + B->A),5,9,55.5556,
+gap_gt_15m,SAME_STATE_TOTAL (A->A + B->B),4,9,44.4444,

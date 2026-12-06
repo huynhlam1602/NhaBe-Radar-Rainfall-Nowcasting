@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Focal Loss with Label Smoothing
-Khắc phục mất cân bằng cực đoan (1 : 148 giữa Mưa nhỏ và Bão lớn)
+Khắc phục mất cân bằng lớp nghiêm trọng (1 : 66 giữa Mưa nhỏ và Mưa rất to trên tập 6 tháng)
 """
 
 import torch

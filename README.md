@@ -28,7 +28,8 @@ Các chức năng chính của ứng dụng:
 
 ### 2.1. Chuẩn hóa và Mở rộng Dữ liệu
 * Mở rộng tập dữ liệu từ 3 tháng (26.405 mẫu) lên trọn vẹn **6 tháng mùa mưa (05–10/2025)** tại trạm radar Doppler Nhà Bè.
-* Giải mã toàn bộ **52.811 tệp `.RAW`** bằng thư viện `Py-ART`, kết xuất **52.739 ảnh phản hồi vô tuyến RGB $224 \times 224$** ở góc quét $0.5^\circ$ (đủ $100\%$ ảnh cho tập mẫu sử dụng) và gán nhãn đa hạn $(T+1H, T+2H, T+3H)$.
+* Giải mã toàn bộ **52.811 tệp `.RAW`** bằng thư viện `Py-ART`, kết xuất **52.739 ảnh phản hồi vô tuyến RGB $224 \times 224$** ở góc quét thấp nhất `Sweep 0` ($0.5^\circ$, đủ $100\%$ ảnh cho tập mẫu sử dụng) và gán nhãn đa hạn $(T+1H, T+2H, T+3H)$.
+* Rà soát phần đầu nhị phân chuẩn SIGMET/IRIS (Vaisala `M211318EN`) trên **100% toàn bộ 52.811 tệp `.RAW`** (`01_Preprocessing_and_Labeling/audit_sigmet_raw_headers.py`, `0` lỗi, `0` mốc trùng): chi tiết tại Mục 2.6 bên dưới (`data/raw_metadata_audit_monthly.csv` và `data/raw_metadata_transitions.csv`).
 * Sau khi loại bỏ 232 bản ghi thiếu nhãn tương lai tại các khoảng gián đoạn/cuối kỳ, thu được **52.579 mẫu hợp lệ**, phân tầng theo tỷ lệ `Train (80%) / Validation (10%) / Test (10%)` (lưu ý: phép chia ngẫu nhiên theo khung ảnh có thể tồn tại tương quan thời gian giữa các lượt quét kề nhau).
 
 ### 2.2. Đối chứng Kiến trúc và Lọc Mượt Xác Suất (Hạn Dự Báo T+2H)
@@ -66,6 +67,30 @@ Các chức năng chính của ứng dụng:
 
 *Ghi chú: `Persistence Baseline` tính trực tiếp trên `Test_Set_6M.csv`; 4 mô hình học sâu tổng hợp từ các ma trận nhầm lẫn đếm số nguyên đã kiểm chứng khớp 5 điều kiện khóa. Lọc mượt giúp giảm `21` ca đánh giá thấp ($R_{\text{under}}: 12.39\% \rightarrow 10.59\%$) với đánh đổi Recall riêng lớp `Very heavy rain` giảm từ `47.1%` xuống `35.3%`.*
 
+### 2.6. Raw Metadata Audit (Kiểm Chứng Toàn Phần `52.811` Tệp `.RAW`)
+
+Script độc lập `01_Preprocessing_and_Labeling/audit_sigmet_raw_headers.py` đọc trực tiếp cấu trúc phần đầu nhị phân chuẩn **SIGMET/IRIS** (tài liệu *Vaisala IRIS Programmer's Manual*, `M211318EN`; các vị trí byte offset đã được đối chiếu xác nhận với `pyart.io.sigmet.SigmetFile` trên các tệp `.RAW` mẫu, sau đó quét trực tiếp toàn bộ `52.811` tệp bằng bộ đọc nhị phân thuần Python không cần tải `66,8 GB` dữ liệu thô lên GitHub):
+
+* **Kiểm tra cờ UTC trực tiếp (thuộc tính dấu thời gian header, độc lập với góc quét):** Đọc **Bit 11** (*Time is UTC*) trong trường `ymds_time.milliseconds` (`bool(ms_flags & (1 << 11))`) — **`52.811 / 52.811` (`100%`)** bật cờ UTC.
+* **Kiểm tra chéo dấu thời gian:** Đối chiếu thời gian trong header nhị phân với mã tên tệp `NHBYYMMDDHHMMSS` — **`52.811 / 52.811` (`100%`)** trùng khớp, `0` mốc trùng lặp.
+* **Kiểm tra góc nâng `Sweep 0` (lát cắt duy nhất pipeline sử dụng):** **`52.811 / 52.811` (`100%`)** có `Sweep 0` là góc nâng thấp nhất $\approx 0.5^\circ$ (`0.4999°`).
+* **Phân loại cấu hình khoảng cách quét & chuyển trạng thái:** Ghi nhận đúng 2 cấu hình đều có `500` range bins (`0` ngoại lệ, `0` lỗi): **Cấu hình A** (`4` góc nâng, `Sweep 0 ≈ 0.5°`, cự ly cấu hình `300 km`, bước `600 m/gate`, tâm gate cuối `299.40 km`) và **Cấu hình B** (`8` góc nâng, `Sweep 0 ≈ 0.5°`, cự ly cấu hình `120 km`, bước `240 m/gate`, tâm gate cuối `119.76 km`). Trên `52.810` cặp liên tiếp theo thời gian, tỷ lệ chuyển trạng thái luân phiên đạt **`52.805 / 52.810` (`99.9905%`)** (`A→B: 26.403`, trung vị `176 s`; `B→A: 26.402`, trung vị `424 s`; `A→A: 2`; `B→B: 3`; riêng `52.801` cặp liên tục $\Delta t \le 15$ phút đạt **`99.9981%`**).
+
+| Tháng | Tổng `.RAW` | Cấu hình A (`300 km`, `4` sweeps) | Cấu hình B (`120 km`, `8` sweeps) | `UTC` & `Sweep 0 ≈ 0.5°` | Lỗi / Khác |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 2025-05 | 8.897 | 4.449 (50.01%) | 4.448 (49.99%) | 100% | 0 |
+| 2025-06 | 8.640 | 4.320 (50.00%) | 4.320 (50.00%) | 100% | 0 |
+| 2025-07 | 8.885 | 4.442 (49.99%) | 4.443 (50.01%) | 100% | 0 |
+| 2025-08 | 8.916 | 4.458 (50.00%) | 4.458 (50.00%) | 100% | 0 |
+| 2025-09 | 8.549 | 4.274 (49.99%) | 4.275 (50.01%) | 100% | 0 |
+| 2025-10 | 8.924 | 4.462 (50.00%) | 4.462 (50.00%) | 100% | 0 |
+| **Tổng cộng** | **52.811** | **26.405 (50.00%)** | **26.406 (50.00%)** | **100%** | **0** |
+
+```bash
+# Chạy tái lập trên thư mục chứa các tệp nén .zip hoặc tệp .RAW bất kỳ:
+python 01_Preprocessing_and_Labeling/audit_sigmet_raw_headers.py --raw-dir /path/to/raw_data --out-dir data
+```
+
 ---
 
 ## 3. Trực Quan Hóa Kết Quả
@@ -91,9 +116,10 @@ Các chức năng chính của ứng dụng:
 NhaBe-Radar-Rainfall-Nowcasting/
 ├── app.py                              # Ứng dụng Web Demo (Streamlit, Grad-CAM, Lọc mượt xác suất)
 ├── requirements.txt                    # Danh sách thư viện triển khai ứng dụng web
-├── 01_Preprocessing_and_Labeling/      # Pipeline 6M (Py-ART, gộp 6 tháng) và phân tích chu kỳ Diurnal
+├── 01_Preprocessing_and_Labeling/      # Pipeline 6M (Py-ART, gộp 6 tháng), kiểm chứng RAW & Diurnal
 │   ├── Process_Zip_Months_T05_T09_T10.py
 │   ├── Merge_6Months_Dataset.py
+│   ├── audit_sigmet_raw_headers.py     # Kiểm chứng 100% metadata SIGMET/IRIS (Bit 11 UTC, Sweep 0, chuyển trạng thái)
 │   └── diurnal_pattern_analysis.py
 ├── 02_Training_and_Benchmarks/         # Pipeline huấn luyện 6M (20+5 ep), đánh giá & Ordinal Error
 │   ├── radar_dataset.py
@@ -109,7 +135,7 @@ NhaBe-Radar-Rainfall-Nowcasting/
 │   ├── evaluate_temporal_smoothing_6m.py
 │   └── grad_cam_xai.py
 ├── legacy_3m_phase0/                   # Lưu giữ mã nguồn lịch sử giai đoạn 3 tháng (T06–T08/2025)
-├── data/                               # Test_Set_6M.csv, all_6m_labels.csv.gz (52.579 mẫu), bảng Diurnal & Ordinal
+├── data/                               # Test_Set_6M.csv, all_6m_labels.csv.gz, Diurnal, Ordinal & RAW Audit CSVs
 ├── samples/                            # 6 ca thời tiết mẫu (24 ảnh PNG) phục vụ Web Demo
 ├── assets/                             # Biểu đồ kết quả, chu kỳ giờ, ma trận nhầm lẫn và ảnh giao diện Web Demo
 └── docs/                               # Tài liệu báo cáo và slide thuyết trình

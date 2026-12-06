@@ -27,13 +27,50 @@ CLASSES_EN = ["Clear", "Light rain", "Moderate rain", "Heavy rain", "Very heavy 
 C2I = {c: i for i, c in enumerate(CLASSES_EN)}
 EXPECTED_SUPPORT = np.array([167, 2249, 1680, 1128, 34], dtype=int)
 
-# Giá trị Accuracy (%) và Macro-F1 (%) đối chứng đã lưu trong báo cáo thực nghiệm Colab
+# Giá trị Accuracy (%) và Macro-F1 (%) đối chứng đã công bố trong báo cáo thực nghiệm
 EXPECTED_METRICS = {
     "Persistence Baseline": (58.81, 43.52),
     "ResNet-50 Baseline": (76.53, 60.57),
     "ConvNeXt-Small": (86.19, 74.87),
     "ConvNeXt-Base (Raw)": (86.82, 78.02),
     "ConvNeXt-Base + Smoothing": (87.54, 76.32),
+}
+
+# Đối chứng Precision / Recall / F1 (%) từng lớp (1 chữ số thập phân) khớp Bảng 4.2 trong báo cáo
+EXPECTED_PER_CLASS_PRF1 = {
+    "ResNet-50 Baseline": [
+        (71.7, 42.5, 53.4),  # Clear
+        (80.4, 88.0, 84.0),  # Light rain
+        (71.2, 65.2, 68.1),  # Moderate rain
+        (76.5, 77.5, 77.0),  # Heavy rain
+        (33.3, 14.7, 20.4),  # Very heavy rain
+    ],
+    "ConvNeXt-Small": [
+        (66.3, 69.5, 67.8),  # Clear
+        (89.7, 90.6, 90.1),  # Light rain
+        (82.8, 82.7, 82.7),  # Moderate rain
+        (87.9, 86.6, 87.2),  # Heavy rain
+        (59.1, 38.2, 46.4),  # Very heavy rain
+    ],
+    "ConvNeXt-Base (Raw)": [
+        (68.4, 72.5, 70.3),  # Clear (exact 70.35% = 242/344 -> 70.3% at 1 decimal)
+        (90.6, 90.7, 90.7),  # Light rain
+        (82.9, 83.9, 83.4),  # Moderate rain
+        (88.2, 86.8, 87.5),  # Heavy rain
+        (76.2, 47.1, 58.2),  # Very heavy rain
+    ],
+}
+
+# Đối chứng Recall (%) từng lớp khớp Bảng 4.7 (sau lọc mượt) trong báo cáo
+EXPECTED_SMOOTH_RECALL = [63.5, 92.3, 83.8, 88.9, 35.3]
+
+# Đối chứng số ca đánh giá thấp (R_under_Count) và tỷ lệ R_under (%) trên đúng 1.162 mẫu nguy hiểm (Bảng 4.8)
+EXPECTED_R_UNDER = {
+    "Persistence Baseline": (498, 42.86),
+    "ResNet-50 Baseline": (247, 21.26),
+    "ConvNeXt-Small": (143, 12.31),
+    "ConvNeXt-Base (Raw)": (144, 12.39),
+    "ConvNeXt-Base + Smoothing": (123, 10.59),
 }
 
 # Ma trận nhầm lẫn đếm số mẫu nguyên (tập Test N = 5.258) trích từ các ảnh CM chuẩn hóa kèm số đếm
@@ -100,6 +137,20 @@ def verify_and_compute_metrics(name: str, cm: np.ndarray) -> dict:
     assert abs(round(acc, 2) - exp_acc) < 1e-9, f"[{name}] Sai lệch Acc: {acc:.4f} vs {exp_acc}"
     assert abs(round(macro_f1, 2) - exp_mf1) < 1e-9, f"[{name}] Sai lệch Macro-F1: {macro_f1:.4f} vs {exp_mf1}"
 
+    # Điều kiện 4 (chi tiết từng lớp): Assert Precision, Recall, F1 khớp bảng kết quả công bố
+    if name in EXPECTED_PER_CLASS_PRF1:
+        for i, (exp_p, exp_r, exp_f) in enumerate(EXPECTED_PER_CLASS_PRF1[name]):
+            got_p = round(float(prec[i] * 100.0), 1)
+            got_r = round(float(rec[i] * 100.0), 1)
+            got_f = round(float(f1[i] * 100.0), 1)
+            assert abs(got_p - exp_p) < 1e-9, f"[{name}][{CLASSES_EN[i]}] Sai Precision: {got_p} vs {exp_p}"
+            assert abs(got_r - exp_r) < 1e-9, f"[{name}][{CLASSES_EN[i]}] Sai Recall: {got_r} vs {exp_r}"
+            assert abs(got_f - exp_f) < 1e-9, f"[{name}][{CLASSES_EN[i]}] Sai F1: {got_f} vs {exp_f}"
+    elif name == "ConvNeXt-Base + Smoothing":
+        for i, exp_r in enumerate(EXPECTED_SMOOTH_RECALL):
+            got_r = round(float(rec[i] * 100.0), 1)
+            assert abs(got_r - exp_r) < 1e-9, f"[{name}][{CLASSES_EN[i]}] Sai Recall sau lọc mượt: {got_r} vs {exp_r}"
+
     # Tính bộ 4 chỉ số Ordinal Error
     r_idx, c_idx = np.indices((5, 5))
     dist = np.abs(r_idx - c_idx)
@@ -109,11 +160,14 @@ def verify_and_compute_metrics(name: str, cm: np.ndarray) -> dict:
     severe_count = int(np.sum(cm[dist >= 2]))
     severe_rate = float(severe_count / n_total * 100.0)
 
-    # Điều kiện 5: R_under trên đúng 1.162 mẫu Heavy + Very Heavy
+    # Điều kiện 5: R_under trên đúng 1.162 mẫu Heavy + Very Heavy và khớp số ca/tỷ lệ công bố
     risk_total = int(cm[3:, :].sum())
     assert risk_total == 1162, f"[{name}] Sai mẫu nhóm nguy hiểm: {risk_total}"
     under_count = int(cm[3:, :3].sum())
     r_under = float(under_count / risk_total * 100.0)
+    exp_under_cnt, exp_under_pct = EXPECTED_R_UNDER[name]
+    assert under_count == exp_under_cnt, f"[{name}] Sai số ca R_under: {under_count} vs {exp_under_cnt}"
+    assert abs(round(r_under, 2) - exp_under_pct) < 1e-9, f"[{name}] Sai tỷ lệ R_under: {r_under:.4f} vs {exp_under_pct}"
 
     # Phân tích thêm lỗi chi tiết theo hướng Over vs Under (>= 1 cấp)
     under_any = int(cm[c_idx < r_idx].sum())
