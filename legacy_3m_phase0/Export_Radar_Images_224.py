@@ -25,10 +25,10 @@ from PIL import Image
 # ==============================================================================
 # CẤU HÌNH ĐƯỜNG DẪN
 # ==============================================================================
-BASE_DIR = r"d:\Rainfall Nowcasting Data"
+BASE_DIR = os.environ.get("RADAR_RAW_DIR", "./raw_data")
 
 # Thư mục chứa 3 file CSV tập dữ liệu chuẩn đã sinh từ Phase 0
-CSV_DIR = os.path.join(BASE_DIR, r"Đồ án cơ sở_AnGra\Code\Data_CSVs")
+CSV_DIR = os.environ.get("RADAR_CSV_DIR", "./data_csvs")
 
 # Các thư mục chứa file RAW của 3 tháng
 RAW_SEARCH_DIRS = [
@@ -67,7 +67,7 @@ def process_single_file(args):
         plt.subplots_adjust(top=1, bottom=0, right=1, left=0, hspace=0, wspace=0)
         plt.margins(0, 0)
         
-        # Lưu ảnh tạm và đóng fig để giải phóng RAM triệt để
+        # Lưu ảnh tạm và đóng fig để giải phóng RAM
         temp_img_path = out_path + ".tmp.png"
         fig.savefig(temp_img_path, format='png', pad_inches=0, transparent=False)
         plt.close(fig)
@@ -89,7 +89,7 @@ def process_single_file(args):
 # ==============================================================================
 def main():
     print("=" * 70)
-    print("🌧️ BẮT ĐẦU TRÍCH XUẤT ẢNH RADAR PPI 224x224 (PHASE 1 - OFFLINE PREP)")
+    print("BAT DAU TRICH XUAT ANH RADAR PPI 224x224 (PHASE 1 - OFFLINE PREP)")
     print("=" * 70)
     
     os.makedirs(OUTPUT_IMG_DIR, exist_ok=True)
@@ -123,7 +123,7 @@ def main():
         
     num_cpus = max(1, multiprocessing.cpu_count() - 1)
     print(f"\n3. Bắt đầu trích xuất ảnh đa luồng (Sử dụng {num_cpus} nhân CPU)...")
-    print("   (Tiến trình đang chạy ngầm, cậu có thể mở thư mục xem ảnh sinh ra liên tục)")
+    print("   (Tiến trình đang chạy nền và ghi ảnh dần vào thư mục đích)")
     
     start_time = time.time()
     success_count = 0
@@ -141,7 +141,7 @@ def main():
                       f"- Tốc độ: {speed:.1f} ảnh/s - Còn lại: ~{remain/60:.1f} phút")
                 
     total_time = time.time() - start_time
-    print(f"\n✅ Hoàn tất trích xuất {success_count:,} ảnh trong {total_time/60:.1f} phút!")
+    print(f"\n[DONE] Hoàn tất trích xuất {success_count:,} ảnh trong {total_time/60:.1f} phút!")
     print(f"-> Thư mục lưu ảnh: {OUTPUT_IMG_DIR}")
     
     # 3. Nén thành file zip duy nhất để upload lên Google Drive
@@ -156,9 +156,9 @@ def main():
                 print(f"   Đã nén {idx:,}/{len(img_files):,} ảnh...")
                 
     zip_size_mb = os.path.getsize(OUTPUT_ZIP_FILE) / (1024 * 1024)
-    print(f"\n🎉 TẤT CẢ ĐÃ HOÀN TẤT!")
+    print("\n[DONE] Hoàn tất đóng gói dữ liệu ảnh!")
     print(f"-> File ZIP nén sẵn sàng để upload lên Drive: {OUTPUT_ZIP_FILE}")
-    print(f"-> Dung lượng file ZIP: ~{zip_size_mb:.1f} MB (Rất nhẹ, tải lên Drive chỉ mất ~1-2 phút!)")
+    print(f"-> Dung lượng file ZIP: ~{zip_size_mb:.1f} MB")
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()

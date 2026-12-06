@@ -14,7 +14,7 @@ import sys
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-CSV_DIR = r"d:\Rainfall Nowcasting Data\Đồ án cơ sở_AnGra\Code\Data_CSVs"
+CSV_DIR = os.environ.get("RADAR_CSV_DIR", "./data_csvs")
 
 MONTH_FILES = {
     'T05': os.path.join(CSV_DIR, 'Ketqua_Nowcasting_Thang_5.csv'),

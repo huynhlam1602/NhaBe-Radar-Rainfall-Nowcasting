@@ -36,9 +36,9 @@ warnings.filterwarnings("ignore")
 # ==============================================================================
 # CẤU HÌNH ĐƯỜNG DẪN
 # ==============================================================================
-BASE_RAW_DIR = r"d:\Rainfall Nowcasting Data"
-IMAGE_OUT_DIR = os.path.join(BASE_RAW_DIR, "radar_images_224")
-CSV_OUT_DIR = r"d:\Rainfall Nowcasting Data\Đồ án cơ sở_AnGra\Code\Data_CSVs"
+BASE_RAW_DIR = os.environ.get("RADAR_RAW_DIR", "./raw_zips")
+IMAGE_OUT_DIR = os.environ.get("RADAR_IMG_OUT_DIR", os.path.join(BASE_RAW_DIR, "radar_images_224"))
+CSV_OUT_DIR = os.environ.get("RADAR_CSV_DIR", "./data_csvs")
 
 MONTH_CONFIGS = {
     5: {
